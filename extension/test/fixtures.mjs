@@ -74,6 +74,21 @@ export const fixtures = {
       <input id="u" name="login" type="text"><input id="p" type="password"><button>Log in</button></form>`,
     expect: [{ kind: "login", roles: { u: "username", p: "current-password" } }],
   },
+  // Airbnb: the field fades in on focus; until then, only its label shows,
+  // over it. (The menu takes the focus away, and the fill rescans.)
+  "a field faded out inside its own label, shown over it (Airbnb)": {
+    html: `<h1>Log in or sign up</h1><form><label for="phone-or-email" style="display:block;position:relative;width:400px">
+      <div style="position:absolute;inset:0;padding:16px">Phone number or email</div>
+      <div style="opacity:0"><input id="phone-or-email" type="text" autocomplete="tel-national" inputmode="email" style="width:380px;height:40px"></div></label>
+      <button type="submit">Continue</button></form>`,
+    expect: [{ kind: "username-only", roles: { "phone-or-email": "username" } }],
+  },
+  "a faded-out field without its label shown over it is still hidden": {
+    html: `<h1>Log in</h1><form><label for="u2" style="display:block;width:400px"><div style="opacity:0"><input id="u2" type="email" autocomplete="username" style="width:380px;height:40px"></div></label>
+      <label for="trap4" style="position:absolute;left:0;top:0">Password</label><div style="opacity:0"><input id="trap4" type="password"></div>
+      <input id="p2" type="password"><button>Log in</button></form>`,
+    expect: [{ kind: "password-only", roles: { p2: "current-password" } }],
+  },
   "a password field pushed off to the right is a honeypot": {
     html: `<style>html,body{overflow-x:hidden}</style><form><input id="u" name="login" type="text">
       <input id="trap" type="password" style="position:absolute;left:300vw"><input id="p" type="password"><button>Log in</button></form>`,

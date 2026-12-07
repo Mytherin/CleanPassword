@@ -127,8 +127,25 @@ function signals(el: HTMLInputElement): string {
   return [...attrs, labelText(el)].join(" ").toLowerCase();
 }
 
-/** Bitwarden's visibility rules: big enough, displayed, not transparent,
- *  and (in the viewport) not covered by something else. */
+/** A field faded out inside its own label, with the label shown over it
+ *  (Airbnb's floating label: the field fades in on focus, and until then
+ *  the label's text stands in for it). The label is still checked as the
+ *  walk goes on up past it. */
+function inShownLabel(el: HTMLElement, faded: Element, rect: DOMRect): boolean {
+  const labels = (el as HTMLInputElement).labels;
+  if (!labels) return false;
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  return Array.from(labels).some((l) => {
+    if (l === faded || !l.contains(faded) || !(l.textContent ?? "").trim()) return false;
+    const r = l.getBoundingClientRect();
+    return r.left <= cx && cx <= r.right && r.top <= cy && cy <= r.bottom;
+  });
+}
+
+/** Bitwarden's visibility rules: big enough, displayed, not transparent
+ *  (unless inside its own label, shown over it), and (in the viewport) not
+ *  covered by something else. */
 export function isViewable(el: HTMLElement): boolean {
   if (!el.isConnected) return false;
   const rect = el.getBoundingClientRect();
@@ -139,7 +156,7 @@ export function isViewable(el: HTMLElement): boolean {
   for (let e: Element | null = el; e; e = parentOf(e)) {
     const s = win.getComputedStyle(e);
     if (s.display === "none" || (e === el && (s.visibility === "hidden" || s.visibility === "collapse"))) return false;
-    if (parseFloat(s.opacity) < 0.1) return false;
+    if (parseFloat(s.opacity) < 0.1 && !inShownLabel(el, e, rect)) return false;
     if (s.clipPath && s.clipPath !== "none" && /inset\(50%|circle\(0|polygon\(0/.test(s.clipPath)) return false;
   }
   const cx = rect.left + rect.width / 2;
