@@ -15,6 +15,16 @@ interface State {
   unsynced: boolean;
 }
 
+/** Touch ID through CleanPassword Helper (Chrome on the Mac). */
+interface TouchIdStatus {
+  on: boolean;
+  installed: boolean;
+  available: boolean;
+  biometry: string;
+  stored: boolean;
+  error?: string;
+}
+
 // ---- Plumbing ------------------------------------------------------------------------
 
 function screen(title: string | Node, left: Node | null, right: Node[], ...body: (Node | null)[]): void {
@@ -116,10 +126,12 @@ function strengthMeter(): { el: HTMLElement; update: (pw: string) => Promise<voi
 
 // ---- Start ------------------------------------------------------------------------------
 
-async function start(): Promise<void> {
+/** `touchId`: ask for Touch ID straight away if it's set up (not right
+ *  after Lock Now). */
+async function start(touchId = true): Promise<void> {
   const s = await ask<State>("state");
   if (s.state === "setup") return setup();
-  if (s.state === "locked") return unlock(s);
+  if (s.state === "locked") return unlock(s, touchId);
   return home();
 }
 
@@ -202,7 +214,7 @@ function choosePassword(config: S3Config, credentials: Credentials, exists: bool
 
 // ---- Unlock --------------------------------------------------------------------------------
 
-function unlock(s: State): void {
+function unlock(s: State, autoTouchId = false): void {
   const pw = input({ type: "password", autocomplete: "current-password", placeholder: "Master password" });
   const err = errorBox();
   const go = h("button", { class: "btn primary", type: "submit" }, "Unlock");
@@ -227,6 +239,34 @@ function unlock(s: State): void {
       h("button", { class: "link small", onclick: () => void forget() }, "Remove the vault from this browser…")),
   );
   pw.focus();
+  if (!s.info?.password_changed_elsewhere) void offerTouchId(form, go, err, progress, autoTouchId);
+}
+
+/** "Unlock with Touch ID" under the password, when it's set up here; asks
+ *  straight away if `auto`. The worker does the unlocking, so it's done even
+ *  if this popup closes while Touch ID asks. */
+async function offerTouchId(form: HTMLElement, go: HTMLButtonElement, err: HTMLElement, progress: ReturnType<typeof progressBox>, auto: boolean): Promise<void> {
+  if (!(await isMac())) return;
+  const st = await ask<TouchIdStatus>("touchid-status").catch(() => null);
+  if (!st?.on || !st.installed || !st.available || !st.stored || !form.isConnected) return;
+  const button = h("button", { class: "btn", type: "button" }, `Unlock with ${st.biometry}`);
+  const tryIt = () =>
+    void run(err, async () => {
+      const r = await withProgress(progress, `Waiting for ${st.biometry}…`, () => ask<{ ok: boolean; cancelled?: boolean; error?: string }>("touchid-unlock"));
+      progress.hide();
+      if (r.ok) return home();
+      if (!r.cancelled) throw new Error(r.error || `${st.biometry} didn't unlock the vault.`);
+    }, button);
+  button.addEventListener("click", tryIt);
+  go.parentElement!.append(button);
+  if (auto) tryIt();
+}
+
+let mac: Promise<boolean> | null = null;
+/** Touch ID is offered on the Mac only (where the helper runs). */
+function isMac(): Promise<boolean> {
+  mac ??= chrome.runtime.getPlatformInfo().then((p) => p.os === "mac", () => false);
+  return mac;
 }
 
 async function forget(): Promise<void> {
@@ -249,7 +289,7 @@ async function home(): Promise<void> {
     h("button", { class: "icon", title: "New item", "aria-label": "New item", onclick: () => edit(null, site) }, "+"),
     h("button", { class: "icon", title: "Generator", "aria-label": "Password generator", onclick: () => void generator() }, "⚄"),
     h("button", { class: "icon", title: "Settings", "aria-label": "Settings", onclick: () => void settingsView() }, "⚙"),
-    h("button", { class: "icon", title: "Lock", "aria-label": "Lock", onclick: async () => (await ask("lock"), await start()) }, "🔒"),
+    h("button", { class: "icon", title: "Lock", "aria-label": "Lock", onclick: async () => (await ask("lock"), await start(false)) }, "🔒"),
   ];
   screen(search, null, right, list);
   app.append(status);
@@ -723,7 +763,7 @@ async function settingsView(): Promise<void> {
       field("Access key", acct.accessKeyId, h("button", { class: "btn small", onclick: () => changeKeys() }, "Change")),
     ),
     h("div", { class: "section" }, "Security"),
-    h("div", { class: "form" }, h("label", {}, "Lock automatically", lockMin), toggle("Lock when the computer locks", "lockOnIdle")),
+    h("div", { class: "form" }, h("label", {}, "Lock automatically", lockMin), toggle("Lock when the computer locks", "lockOnIdle"), (await isMac()) ? touchIdSetting(st.touchId) : null),
     h("div", { class: "card" },
       h("button", { class: "row", onclick: () => changePassword() }, h("span", { class: "text" }, h("div", { class: "title" }, "Change master password"))),
     ),
@@ -738,6 +778,48 @@ async function settingsView(): Promise<void> {
     ),
     h("div", { class: "actions", style: "margin-top: 12px" }, h("button", { class: "btn danger", onclick: () => void forget() }, "Remove vault from this browser")),
   );
+}
+
+/** "Unlock with Touch ID": the key goes to CleanPassword Helper, which keeps
+ *  it in the keychain behind Touch ID. Without the helper, how to get it. */
+function touchIdSetting(on: boolean): HTMLElement {
+  const c = h("input", { type: "checkbox", checked: on });
+  const err = errorBox();
+  const help = h("div", { class: "small muted" });
+  help.hidden = true;
+  c.addEventListener("change", () => {
+    const want = c.checked;
+    help.hidden = true;
+    void run(err, async () => {
+      try {
+        // A permission asked for only now, so installing the extension
+        // doesn't warn about native apps.
+        if (want && !(await chrome.permissions.request({ permissions: ["nativeMessaging"] }))) throw new Error("Touch ID needs Chrome's permission to talk to CleanPassword Helper.");
+        await ask("touchid-set", { on: want });
+      } catch (e) {
+        c.checked = !want;
+        if (e instanceof CoreError && e.kind === "HelperMissing") {
+          helperHelp(help);
+          return;
+        }
+        throw e;
+      }
+    });
+  });
+  return h("div", {}, h("label", { class: "check" }, c, "Unlock with Touch ID"), err, help);
+}
+
+/** How to install CleanPassword Helper and set it up for this extension. */
+function helperHelp(box: HTMLElement): void {
+  const id = chrome.runtime.id;
+  box.replaceChildren(
+    h("p", {}, "Touch ID needs CleanPassword Helper, a small Mac app that keeps the key in the keychain (as Bitwarden's desktop app does). Install it (see mac/README.md), then set it up for this extension:"),
+    h("div", { class: "actions" },
+      h("button", { class: "btn small", onclick: () => void chrome.tabs.create({ url: `cleanpassword-helper://allow?extension=${id}` }) }, "Set Up CleanPassword Helper"),
+      h("button", { class: "btn small", onclick: () => void copy(id) }, "Copy Extension ID")),
+    h("p", {}, "Then turn Touch ID on again."),
+  );
+  box.hidden = false;
 }
 
 function changeKeys(): void {

@@ -77,7 +77,9 @@ async function applyReplaceChrome(): Promise<void> {
   } catch {}
 }
 
-async function becameUnlocked(s: core.Session): Promise<void> {
+/** `refreshTouchId`: keep the Touch ID helper's copy of the key current (it
+ *  isn't when the key just came from there). */
+async function becameUnlocked(s: core.Session, refreshTouchId = true): Promise<void> {
   session?.free();
   session = s;
   await chrome.storage.session.set({ key: s.keyB64() });
@@ -85,6 +87,106 @@ async function becameUnlocked(s: core.Session): Promise<void> {
   touch();
   chrome.alarms.create("sync", { periodInMinutes: 5 });
   scheduleSync(0);
+  if (refreshTouchId) void touchIdRefresh(s);
+}
+
+// ---- Touch ID (on the Mac) ---------------------------------------------------------
+//
+// As in Bitwarden: Chrome can't ask for Touch ID itself, so a small Mac app
+// (mac/CleanPasswordHelper) does. Chrome starts it as a native-messaging
+// host; it keeps the vault key in the macOS keychain, readable only after
+// Touch ID, on this Mac only, and forgotten when the enrolled fingers change.
+// Its keychain items are kept per extension (by the origin Chrome gives it),
+// so no other extension allowed to talk to it can read this one's key.
+
+const HELPER = "com.cleanpassword.helper";
+
+interface HelperReply {
+  ok: boolean;
+  error?: string;
+  available?: boolean;
+  biometry?: string;
+  stored?: boolean;
+  key?: string;
+}
+
+class HelperMissing extends Error {
+  override name = "HelperMissing";
+}
+
+/** One request to the helper, on a port of its own: an open port to a native
+ *  host keeps this worker alive while Touch ID waits for the user. */
+function helper(msg: { type: "status" | "store" | "read" | "remove"; vault: string; key?: string }): Promise<HelperReply> {
+  return new Promise((resolve, reject) => {
+    if (!chrome.runtime.connectNative) return reject(new HelperMissing("CleanPassword needs Chrome's permission to talk to CleanPassword Helper."));
+    let port: chrome.runtime.Port;
+    try {
+      port = chrome.runtime.connectNative(HELPER);
+    } catch (e) {
+      return reject(new HelperMissing((e as Error).message));
+    }
+    let answered = false;
+    port.onMessage.addListener((r: HelperReply) => {
+      answered = true;
+      port.disconnect();
+      resolve(r);
+    });
+    port.onDisconnect.addListener(() => {
+      if (answered) return;
+      // "Specified native messaging host not found." (not installed) or
+      // "Access to the specified native messaging host is forbidden." (not
+      // set up for this extension).
+      const why = chrome.runtime.lastError?.message ?? "CleanPassword Helper stopped.";
+      reject(/not found|forbidden/i.test(why) ? new HelperMissing(why) : new Error(why));
+    });
+    port.postMessage(msg);
+  });
+}
+
+function vaultIdOf(saved: unknown): string | null {
+  return typeof saved === "string" ? (core.lockedInfo(saved) as { vault_id: string }).vault_id : null;
+}
+
+/** A new key (unlocking with the new password after it changed elsewhere, or
+ *  changing it here) replaces the helper's copy, if Touch ID is on. */
+async function touchIdRefresh(s: core.Session): Promise<void> {
+  if (!(await settings()).touchId) return;
+  const vault = vaultIdOf((await store.get("vault")).vault);
+  if (vault) await helper({ type: "store", vault, key: s.keyB64() }).catch(() => {});
+}
+
+/** Touch ID off, and the helper's copy of the key gone. */
+async function touchIdForget(): Promise<void> {
+  const st = await settings();
+  if (!st.touchId) return;
+  const vault = vaultIdOf((await store.get("vault")).vault);
+  if (vault) await helper({ type: "remove", vault }).catch(() => {});
+  await store.set({ settings: { ...st, touchId: false } });
+}
+
+/** Unlocks with the key from the helper, after Touch ID. Not in the queue
+ *  of vault calls while it waits for the user. */
+async function touchIdUnlock(): Promise<{ ok: boolean; cancelled?: boolean; error?: string }> {
+  const { vault } = await store.get("vault");
+  if (typeof vault !== "string") throw new Error("There's no vault in this browser.");
+  const info = core.lockedInfo(vault) as { vault_id: string; password_changed_elsewhere: boolean };
+  if (info.password_changed_elsewhere) throw new Error("The master password was changed on another device: unlock with the new one.");
+  const r = await helper({ type: "read", vault: info.vault_id });
+  if (!r.ok || !r.key) return { ok: false, cancelled: r.error === "cancelled", error: r.error === "missing" ? "Touch ID isn't set up for this vault any more: unlock with the master password." : r.error };
+  const key = r.key;
+  return exclusive(async () => {
+    if (session) return { ok: true };
+    let s: core.Session;
+    try {
+      s = core.Session.unlockWithKey(vault, key);
+    } catch {
+      await helper({ type: "remove", vault: info.vault_id }).catch(() => {});
+      throw new Error("Touch ID's key no longer opens the vault: unlock with the master password, then turn Touch ID on again.");
+    }
+    verifiedAt = Date.now();
+    await becameUnlocked(s, false);
+    return { ok: true };
+  });
 }
 
 async function lock(): Promise<void> {
@@ -924,8 +1026,23 @@ async function fromExtension(msg: Msg, sender: chrome.runtime.MessageSender): Pr
     case "lock":
       await lock();
       return { ok: true };
+    case "touchid-status": {
+      // Whether to offer Touch ID: it's on, the helper answers, Touch ID is
+      // there, and the key for this vault is kept.
+      const on = (await settings()).touchId;
+      const vault = vaultIdOf((await store.get("vault")).vault);
+      try {
+        const r = await helper({ type: "status", vault: vault ?? "" });
+        return { on, installed: true, available: !!r.available, biometry: r.biometry || "Touch ID", stored: !!r.stored };
+      } catch (e) {
+        return { on, installed: false, available: false, biometry: "Touch ID", stored: false, error: (e as Error).message };
+      }
+    }
+    case "touchid-unlock":
+      return touchIdUnlock();
     case "forget": {
       // Removes the vault from this browser (not from S3).
+      await touchIdForget();
       await lock();
       await store.remove("vault");
       return { ok: true };
@@ -1004,7 +1121,20 @@ async function fromExtension(msg: Msg, sender: chrome.runtime.MessageSender): Pr
       verifiedAt = Date.now();
       // A new vault key comes with it: the session's copy is replaced.
       await chrome.storage.session.set({ key: s.keyB64() });
+      await touchIdRefresh(s);
       return changed(undefined);
+    }
+    case "touchid-set": {
+      const vault = vaultIdOf((await store.get("vault")).vault);
+      if (!vault) throw new Error("There's no vault in this browser.");
+      if (msg.on) {
+        const r = await helper({ type: "store", vault, key: s.keyB64() });
+        if (!r.ok) throw new Error(r.error || "CleanPassword Helper couldn't keep the key.");
+      } else {
+        await helper({ type: "remove", vault }).catch(() => {});
+      }
+      await store.set({ settings: { ...(await settings()), touchId: !!msg.on } });
+      return null;
     }
     case "set-credentials":
       return changed(s.setCredentials(msg.credentials as Credentials));
@@ -1149,9 +1279,10 @@ chrome.runtime.onMessage.addListener((msg: Msg, sender, reply) => {
     return fromExtension(msg, sender);
   };
   // Vault calls wait for a running sync (these three queue themselves).
-  // A passkey request waits for the user, so it doesn't hold the queue (its
-  // vault calls queue themselves).
-  const queued = ["sync", "lock", "forget", "webauthn", "webauthn-cancel"].includes(msg.type) ? handle() : exclusive(handle);
+  // A passkey request and Touch ID wait for the user, so they don't hold the
+  // queue (their vault calls queue themselves); asking the helper about
+  // Touch ID needs no vault.
+  const queued = ["sync", "lock", "forget", "webauthn", "webauthn-cancel", "touchid-unlock", "touchid-status"].includes(msg.type) ? handle() : exclusive(handle);
   queued.then(
     (value) => reply({ ok: true, value }),
     (e: unknown) => reply({ ok: false, error: String((e as Error)?.message ?? e), name: (e as Error)?.name }),

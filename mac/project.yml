@@ -1,0 +1,55 @@
+# CleanPassword Helper's Xcode project, for XcodeGen (`brew install xcodegen`):
+#
+#   cd mac && xcodegen && open CleanPasswordHelper.xcodeproj
+#
+# Set your team (Signing & Capabilities, or DEVELOPMENT_TEAM below): the
+# keychain item behind Touch ID needs the keychain-access-groups
+# entitlement, which only a signed app gets.
+name: CleanPasswordHelper
+options:
+  bundleIdPrefix: com.cleanpassword
+  deploymentTarget:
+    macOS: "13.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  CleanPasswordHelper:
+    type: application
+    platform: macOS
+    sources:
+      - path: CleanPasswordHelper
+        excludes: [Info.plist, "*.entitlements"]
+    info:
+      path: CleanPasswordHelper/Info.plist
+      properties:
+        CFBundleDisplayName: CleanPassword Helper
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        LSApplicationCategoryType: public.app-category.utilities
+        # The extension's "Set Up CleanPassword Helper":
+        # cleanpassword-helper://allow?extension=<id>
+        CFBundleURLTypes:
+          - CFBundleURLName: com.cleanpassword.helper
+            CFBundleURLSchemes: [cleanpassword-helper]
+    # Not sandboxed: it writes the browsers' native-messaging manifests into
+    # their folders in ~/Library/Application Support.
+    entitlements:
+      path: CleanPasswordHelper/CleanPasswordHelper.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.cleanpassword.helper
+    dependencies:
+      - sdk: Security.framework
+      - sdk: LocalAuthentication.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cleanpassword.helper
+        PRODUCT_NAME: CleanPassword Helper
+        ENABLE_HARDENED_RUNTIME: YES

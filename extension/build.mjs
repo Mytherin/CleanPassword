@@ -79,6 +79,8 @@ cpSync(dist, safari, { recursive: true, filter: (src) => !/webauthn-(page|bridge
 const manifest = JSON.parse(readFileSync(join(dist, "manifest.json"), "utf8"));
 delete manifest.minimum_chrome_version;
 delete manifest.commands;
+// Touch ID through CleanPassword Helper is for Chrome on the Mac.
+delete manifest.optional_permissions;
 manifest.permissions = manifest.permissions.filter((p) => !["idle", "privacy", "contextMenus"].includes(p));
 manifest.content_scripts = manifest.content_scripts.filter((c) => !c.js.some((j) => j.startsWith("webauthn")));
 for (const c of manifest.content_scripts) delete c.match_origin_as_fallback;
