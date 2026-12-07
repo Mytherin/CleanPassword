@@ -563,7 +563,9 @@ async function answerPrompt(p: PendingSave, tabId: number, answer: string, typed
 // in the inline menu instead. Whatever CleanPassword can't do goes to
 // Chrome's own passkey support.
 
-type PasskeyAnswer = { fallback: true } | { error: { name: string; message: string } } | { result: Record<string, unknown> };
+/** fallback: the browser's own passkeys instead; securityKey: the user chose
+ *  a security key there, so the page asks the browser for one alone. */
+type PasskeyAnswer = { fallback: true; securityKey?: true } | { error: { name: string; message: string } } | { result: Record<string, unknown> };
 
 interface PasskeyRequest {
   frame: FrameRef;
@@ -722,6 +724,9 @@ async function passkeyAnswer(token: string, msg: Msg): Promise<{ error: string |
   switch (msg.action) {
     case "fallback":
       finishPasskey(token, { fallback: true });
+      return { error: null };
+    case "security-key":
+      finishPasskey(token, { fallback: true, securityKey: true });
       return { error: null };
     case "cancel":
       finishPasskey(token, NOT_ALLOWED);

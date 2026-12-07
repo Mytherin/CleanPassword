@@ -70,12 +70,13 @@ const pages = {
       const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
       const text = (b) => new TextDecoder().decode(b);
       window.results = {};
-      window.register = async () => {
+      window.register = async (authenticatorAttachment) => {
         const challenge = crypto.getRandomValues(new Uint8Array(32));
         const c = await navigator.credentials.create({ publicKey: { rp: { name: "Passkey Test" }, user: { id: new TextEncoder().encode("user-1"), name: "pat@example.com", displayName: "Pat" },
-          challenge, pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: { residentKey: "required", userVerification: "required" } } });
+          challenge, pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: { residentKey: "required", userVerification: "required", authenticatorAttachment } } });
         results.create = { id: c.id, rawId: b64(c.rawId), clientDataJSON: text(c.response.clientDataJSON), challenge: b64(challenge), publicKey: b64(c.response.getPublicKey()),
-          alg: c.response.getPublicKeyAlgorithm(), authData: b64(c.response.getAuthenticatorData()), isCredential: c instanceof PublicKeyCredential, json: JSON.stringify(c.toJSON()) };
+          alg: c.response.getPublicKeyAlgorithm(), authData: b64(c.response.getAuthenticatorData()), isCredential: c instanceof PublicKeyCredential, json: JSON.stringify(c.toJSON()),
+          attachment: c.authenticatorAttachment, transports: c.response.getTransports() };
       };
       window.login = async (mediation) => {
         const challenge = crypto.getRandomValues(new Uint8Array(32));
@@ -522,6 +523,30 @@ try {
     }
     const afterReload = await tab.evaluate(() => Promise.race([window.conditional, new Promise((r) => setTimeout(() => r(null), 4000))]));
     check("signs in from the menu after the page was reloaded", !!afterReload && verifyAssertion(afterReload, created.publicKey, LOCAL));
+
+    // "Use Security Key": the browser makes the passkey on a security key,
+    // not on the computer's own authenticator (both are there, virtual),
+    // even where the site asked for the computer's.
+    await tab.goto(`${LOCAL}/passkey`);
+    await sleep(300);
+    const cdp = await tab.createCDPSession();
+    await cdp.send("WebAuthn.enable", { enableUI: false });
+    const virtual = { protocol: "ctap2", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true };
+    await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { ...virtual, transport: "internal" } });
+    await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { ...virtual, transport: "usb" } });
+    const onKey = tab.evaluate(() => window.register("platform").then(() => "done", (e) => `${e.name}: ${e.message}`));
+    const keyWin = await passkeyWindow();
+    if (keyWin) {
+      const button = await keyWin.waitForSelector("xpath/.//button[text()='Use Security Key']");
+      await sleep(500);
+      await button.click();
+    }
+    check("Use Security Key lets the browser make the passkey", (await onKey) === "done");
+    const onKeyMade = await tab.evaluate(() => window.results.create);
+    check("on a security key, not the computer", onKeyMade?.attachment === "cross-platform" && onKeyMade.transports.includes("usb"), JSON.stringify(onKeyMade?.transports));
+    check("and not in CleanPassword", (await ask("items")).flatMap((i) => i.passkeys ?? []).length === 1);
+    await cdp.send("WebAuthn.disable");
+    await cdp.detach();
   }
 
   // Locked: the menu offers unlocking.

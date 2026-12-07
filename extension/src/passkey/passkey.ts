@@ -22,12 +22,16 @@ async function answer(e: Event, action: string, extra: Record<string, unknown> =
   }
 }
 
-function otherWays(): HTMLElement {
+/** The browser's own passkeys instead: a security key (straight to "touch
+ *  your key"), or the browser's chooser (a phone, Windows Hello, ...); then
+ *  the last button (Cancel, or OK where the site has the passkey already). */
+function otherWays(last: HTMLElement = h("button", { class: "btn", onclick: (e: Event) => void answer(e, "cancel") }, "Cancel")): HTMLElement {
   return h(
     "div",
     { class: "actions" },
-    h("button", { class: "btn", onclick: (e: Event) => void answer(e, "fallback") }, "Use Another Device or Security Key"),
-    h("button", { class: "btn", onclick: (e: Event) => void answer(e, "cancel") }, "Cancel"),
+    h("button", { class: "btn", onclick: (e: Event) => void answer(e, "security-key") }, "Use Security Key"),
+    h("button", { class: "btn", onclick: (e: Event) => void answer(e, "fallback") }, "Use Phone or Another Device"),
+    last,
   );
 }
 
@@ -76,9 +80,7 @@ async function draw(): Promise<void> {
     // The site's list of passkeys it has for the account holds the one in
     // CleanPassword: another one may still go on a security key or phone.
     body.push(h("p", { class: "muted", style: "text-align:center" }, `CleanPassword already has a passkey for this account on ${s.rpId}. To add another, use a security key or another device.`),
-      h("div", { class: "actions" },
-        h("button", { class: "btn", onclick: (e: Event) => void answer(e, "fallback") }, "Use Another Device or Security Key"),
-        h("button", { class: "btn primary", onclick: (e: Event) => void answer(e, "excluded") }, "OK")));
+      otherWays(h("button", { class: "btn primary", onclick: (e: Event) => void answer(e, "excluded") }, "OK")));
   } else {
     const target = h("select", {}, h("option", { value: "" }, "A new login"), ...s.logins.map((l) => h("option", { value: l.id }, `${l.name}${l.username ? ` (${l.username})` : ""}`)));
     const same = s.logins.find((l) => l.username && l.username.toLowerCase() === s.userName.toLowerCase());
@@ -87,7 +89,6 @@ async function draw(): Promise<void> {
     if (s.logins.length) body.push(h("label", {}, "Save on", target));
     body.push(h("button", { class: "btn primary", onclick: (e: Event) => void answer(e, "create", withPassword({ itemId: target.value })) }, "Save Passkey"));
   }
-  root.replaceChildren(head, ...(body.filter(Boolean) as Node[]), s.excluded ? h("div", {}) : otherWays());
-}
+  root.replaceChildren(head, ...(body.filter(Boolean) as Node[]), s.excluded ? h("div", {}) : otherWays());}
 
 void draw();

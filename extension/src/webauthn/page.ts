@@ -126,8 +126,18 @@ type Json = Record<string, unknown>;
     return cred as unknown as PublicKeyCredential;
   }
 
-  function answer(kind: "create" | "get", r: Json, native: () => Promise<Credential | null>): Promise<Credential | null> {
-    if (r.fallback) return native();
+  /** The user chose a security key: the browser is asked for one alone (the
+   *  WebAuthn hint, and for a new passkey a roaming authenticator), so it
+   *  goes straight to "touch your security key", not to its chooser first. */
+  function forSecurityKey<T extends CredentialCreationOptions | CredentialRequestOptions>(options: T): T {
+    const pk = options.publicKey as unknown as Json;
+    const publicKey: Json = { ...pk, hints: ["security-key"] };
+    if ("user" in pk) publicKey.authenticatorSelection = { ...(pk.authenticatorSelection as Json | undefined), authenticatorAttachment: "cross-platform" };
+    return { ...options, publicKey } as T;
+  }
+
+  function answer(kind: "create" | "get", r: Json, native: (securityKey: boolean) => Promise<Credential | null>): Promise<Credential | null> {
+    if (r.fallback) return native(r.securityKey === true);
     const e = r.error as { name: string; message: string } | undefined;
     if (e) throw new DOMException(e.message, e.name);
     return Promise.resolve(credential(kind, r.result as Json));
@@ -145,7 +155,7 @@ type Json = Record<string, unknown>;
       authenticatorSelection: pk.authenticatorSelection ?? {},
       attestation: pk.attestation,
     };
-    return answer("create", await ask("create", request, undefined, options?.signal), () => nativeCreate(options));
+    return answer("create", await ask("create", request, undefined, options?.signal), (key) => nativeCreate(key ? forSecurityKey(options) : options));
   };
 
   creds.get = async function get(options?: CredentialRequestOptions): Promise<Credential | null> {
@@ -157,6 +167,6 @@ type Json = Record<string, unknown>;
       allowCredentials: ids(pk.allowCredentials),
       userVerification: pk.userVerification,
     };
-    return answer("get", await ask("get", request, options?.mediation, options?.signal), () => nativeGet(options));
+    return answer("get", await ask("get", request, options?.mediation, options?.signal), (key) => nativeGet(key ? forSecurityKey(options) : options));
   };
 })();
