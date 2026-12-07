@@ -80,10 +80,20 @@ menu.onClose = () => {
 /** The field a menu is being asked for (focus and click both ask). */
 let opening: HTMLInputElement | null = null;
 
+/** Every field the form would fill already holds something (the browser
+ *  filled it, or the user typed it): there's nothing to fill. */
+function isFilled(g: Group): boolean {
+  for (const el of g.roles.keys()) if (!el.value) return false;
+  return true;
+}
+
 async function openMenu(field: HTMLInputElement): Promise<void> {
   const g = groupOf(field);
   const role = g?.roles.get(field);
   if (!g || !role || menu.disabled) return;
+  // A form already filled in: no menu (the toolbar popup and the keyboard
+  // shortcut still fill it, when asked).
+  if (isFilled(g)) return;
   if (Date.now() < fillingUntil) return;
   if ((menuField === field && menu.isOpen) || opening === field) return;
   const r = field.getBoundingClientRect();

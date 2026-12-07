@@ -292,6 +292,22 @@ try {
     check("ignores a click in the menu's first half second", (await tab.$eval("#u", (e) => e.value)) === "");
   }
 
+  // A form already filled in (by the browser, say): no menu. One field
+  // still empty: the menu, as before.
+  await tab.goto(`${WEB}/login`);
+  await sleep(500);
+  await tab.evaluate(() => {
+    document.getElementById("u").value = "someone@example.com";
+    document.getElementById("p").value = "already-there";
+  });
+  await tab.click("#u");
+  check("no menu on a form already filled in", !(await waitForFrame(tab, "menu.html", 1000)));
+  await tab.goto(`${WEB}/login`);
+  await sleep(500);
+  await tab.evaluate(() => (document.getElementById("u").value = "someone@example.com"));
+  await tab.click("#p");
+  check("the menu on a form filled in only partly", !!(await waitForFrame(tab, "menu.html")));
+
   // A generated password on a sign-up form, saved right away.
   await tab.goto(`${WEB}/signup`);
   await sleep(500);

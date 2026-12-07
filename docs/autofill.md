@@ -56,7 +56,7 @@ The rules are tested on 18 fixtures in `extension/test/fixtures.mjs`. Each new s
 
 ## Interaction
 
-- The menu opens on **focus or click** of a classified field (trusted events only). It never opens on page load, in fields narrower than 60 px, or when there's nothing to offer. A locked vault still shows "Unlock".
+- The menu opens on **focus or click** of a classified field (trusted events only). It never opens on page load, in fields narrower than 60 px, on a form whose fields all hold something already (filled by the browser or typed), or when there's nothing to offer. A locked vault still shows "Unlock".
 - **Contents of the menu:**
   - logins saved for this host first, then the rest of the domain, then sites that share sign-ins (Apple's list, marked "shared sign-in")
   - the login chosen at the previous step of this sign-in, pre-selected
