@@ -34,6 +34,35 @@ function screen(title: string | Node, left: Node | null, right: Node[], ...body:
   );
 }
 
+/** A list's search box, in its header in place of the title (as on the
+ *  main screen); it calls `onInput` with the query as it's typed. */
+function searchBox(title: string, onInput: (query: string) => void): HTMLInputElement {
+  const box = input({ class: "search", type: "search", placeholder: `Search ${title}`, "aria-label": `Search ${title}` });
+  box.addEventListener("input", () => onInput(box.value));
+  setTimeout(() => box.focus());
+  return box;
+}
+
+/** Whether an item has every word of a query in its name, user name,
+ *  websites, folder or notes (as the core's search). */
+function itemMatches(i: Item, query: string): boolean {
+  const hay = [i.name, i.username, ...i.uris.map((u) => u.uri), i.folder, i.notes].join("\n").toLowerCase();
+  return query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
+
+/** A searched list's "nothing found" line, hidden until nothing is. */
+function noneFound(): HTMLElement {
+  const p = h("p", { class: "muted", style: "padding: 12px" }, "Nothing found.");
+  p.hidden = true;
+  return p;
+}
+
+/** Hides the rows that don't match a query; shows `none` if all are hidden. */
+function filterRows(rows: { i: Item; row: HTMLElement }[], none: HTMLElement, query: string): void {
+  for (const r of rows) r.row.hidden = !!query && !itemMatches(r.i, query);
+  none.hidden = !rows.length || rows.some((r) => !r.row.hidden);
+}
+
 function back(to: () => void): HTMLButtonElement {
   return h("button", { class: "icon", title: "Back", "aria-label": "Back", onclick: to }, "‹");
 }
@@ -875,18 +904,24 @@ function tile(title: string, icon: string, color: string, count: number, open: (
 
 /// Items by name, in letter sections (All, or a folder).
 function category(title: string, items: Item[]): void {
-  const nodes: Node[] = [];
-  let letter = "";
-  for (const i of items) {
-    const first = i.name.trim().charAt(0).toUpperCase();
-    const l = /\p{L}/u.test(first) ? first : "#";
-    if (l !== letter) {
-      letter = l;
-      nodes.push(h("div", { class: "section" }, l));
+  const list = h("div", {});
+  const draw = (query: string) => {
+    const nodes: Node[] = [];
+    let letter = "";
+    for (const i of items) {
+      if (query && !itemMatches(i, query)) continue;
+      const first = i.name.trim().charAt(0).toUpperCase();
+      const l = /\p{L}/u.test(first) ? first : "#";
+      if (l !== letter) {
+        letter = l;
+        nodes.push(h("div", { class: "section" }, l));
+      }
+      nodes.push(itemRow(i));
     }
-    nodes.push(itemRow(i));
-  }
-  screen(title, back(() => void home()), [], ...(nodes.length ? nodes : [h("p", { class: "muted", style: "padding: 12px" }, "No passwords.")]));
+    list.replaceChildren(...(nodes.length ? nodes : [h("p", { class: "muted", style: "padding: 12px" }, query ? "Nothing found." : "No passwords.")]));
+  };
+  screen(searchBox(title, draw), back(() => void home()), [], list);
+  draw("");
 }
 
 /// Items with one-time codes, each with its current code: click to copy.
@@ -915,8 +950,9 @@ async function codesView(items: Item[]): Promise<void> {
   };
   await tick();
   const timer = setInterval(() => void tick(), 1000);
-  screen("Codes", back(() => (clearInterval(timer), void home())), [],
-    ...(rows.length ? rows.map((r) => r.row) : [h("p", { class: "muted", style: "padding: 12px" }, "No verification codes. Add a setup key to a password to keep its codes here.")]));
+  const none = noneFound();
+  screen(searchBox("Codes", (q) => filterRows(rows, none, q)), back(() => (clearInterval(timer), void home())), [],
+    ...(rows.length ? [...rows.map((r) => r.row), none] : [h("p", { class: "muted", style: "padding: 12px" }, "No verification codes. Add a setup key to a password to keep its codes here.")]));
 }
 
 async function audit(from: () => unknown = settingsView): Promise<void> {
@@ -941,16 +977,18 @@ async function audit(from: () => unknown = settingsView): Promise<void> {
 
 async function trashView(from: () => unknown = settingsView): Promise<void> {
   const items = await ask<Item[]>("trash");
-  screen("Deleted", back(() => void from()), [],
-    h("p", { class: "small muted", style: "padding: 0 12px" }, "Items are deleted for good after 30 days."),
-    ...items.map((i) => h("div", { class: "row" }, monogram(i.name), h("span", { class: "text" }, h("div", { class: "title" }, i.name), h("div", { class: "sub" }, i.username)),
+  const none = noneFound();
+  const rows = items.map((i) => ({ i, row: h("div", { class: "row" }, monogram(i.name), h("span", { class: "text" }, h("div", { class: "title" }, i.name), h("div", { class: "sub" }, i.username)),
       h("button", { class: "btn small", onclick: async () => (await ask("restore", { id: i.id }), trashView(from)) }, "Recover"),
       h("button", { class: "btn small danger", onclick: async () => {
         if (confirm(`Delete “${i.name}” for good, on every device?`)) {
           await ask("purge", { id: i.id });
           await trashView(from);
         }
-      } }, "Delete"))));
+      } }, "Delete")) }));
+  screen(searchBox("Deleted", (q) => filterRows(rows, none, q)), back(() => void from()), [],
+    h("p", { class: "small muted", style: "padding: 0 12px" }, "Items are deleted for good after 30 days."),
+    ...rows.map((r) => r.row), none);
 }
 
 function importView(): void {

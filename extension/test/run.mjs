@@ -183,6 +183,23 @@ try {
   const loginId = await ask("add", { data: { kind: "login", name: "Test site", username: "alice@example.com", password: "s3cret-Passw0rd", uris: [{ uri: WEB }], totp: "", notes: "", folder: "", favorite: false, fields: [] } });
   check("adds an item", typeof loginId === "string");
 
+  // A list from the main screen (All, Passkeys, a folder) has its own search.
+  {
+    const otherId = await ask("add", { data: { kind: "login", name: "Other bank", username: "bob@example.org", password: "x", uris: [{ uri: "https://bank.example.org" }], totp: "", notes: "", folder: "", favorite: false, fields: [] } });
+    await popup.reload();
+    await popup.waitForSelector("input.search");
+    await popup.evaluate(() => [...document.querySelectorAll("button.tile")].find((b) => b.querySelector(".tile-title")?.textContent === "All").click());
+    await popup.waitForSelector('input.search[placeholder="Search All"]');
+    const shown = () => popup.$$eval(".content .row .title", (r) => r.map((e) => e.textContent));
+    const before = await shown();
+    await popup.type('input.search[placeholder="Search All"]', "bank");
+    const after = await shown();
+    check("All has a search box that filters its list", before.length === 2 && after.length === 1 && after[0] === "Other bank", JSON.stringify({ before, after }));
+    await ask("purge", { id: otherId });
+    await popup.reload();
+    await popup.waitForSelector('input.search[placeholder="Search"]');
+  }
+
   // An SSH key made in the editor: its public key and fingerprint are
   // worked out from the private key.
   {

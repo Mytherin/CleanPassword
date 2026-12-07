@@ -37,6 +37,7 @@ button { cursor: pointer; }
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px; border: 0;
   background: transparent; text-align: left; border-radius: 8px;
 }
+.row[hidden] { display: none; }
 .row:hover, .row:focus-visible, .row.selected { background: var(--bg2); outline: none; }
 .row .text { min-width: 0; flex: 1; }
 .row .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
