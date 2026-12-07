@@ -73,8 +73,12 @@ async function draw(): Promise<void> {
           h("span", { class: "text" }, h("div", { class: "title" }, c.user_name || c.user_display_name || c.item_name), h("div", { class: "sub" }, c.item_name))))));
     }
   } else if (s.excluded) {
-    body.push(h("p", { class: "muted", style: "text-align:center" }, `CleanPassword already has a passkey for this account on ${s.rpId}.`),
-      h("button", { class: "btn primary", onclick: (e: Event) => void answer(e, "excluded") }, "OK"));
+    // The site's list of passkeys it has for the account holds the one in
+    // CleanPassword: another one may still go on a security key or phone.
+    body.push(h("p", { class: "muted", style: "text-align:center" }, `CleanPassword already has a passkey for this account on ${s.rpId}. To add another, use a security key or another device.`),
+      h("div", { class: "actions" },
+        h("button", { class: "btn", onclick: (e: Event) => void answer(e, "fallback") }, "Use Another Device or Security Key"),
+        h("button", { class: "btn primary", onclick: (e: Event) => void answer(e, "excluded") }, "OK")));
   } else {
     const target = h("select", {}, h("option", { value: "" }, "A new login"), ...s.logins.map((l) => h("option", { value: l.id }, `${l.name}${l.username ? ` (${l.username})` : ""}`)));
     const same = s.logins.find((l) => l.username && l.username.toLowerCase() === s.userName.toLowerCase());
