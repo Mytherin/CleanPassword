@@ -763,9 +763,21 @@ async function webauthn(frame: FrameRef, msg: Msg): Promise<PasskeyAnswer> {
   });
 }
 
+/** Where a popup window of this size goes to sit centered over a browser
+ *  window (the tab's, or the last focused one), as the browser's own
+ *  dialogs do. Without a position Chrome puts it at the screen's top left,
+ *  away from the page asking. Nothing if the browser window is unknown. */
+async function centeredOver(tabId: number | undefined, width: number, height: number): Promise<{ left?: number; top?: number }> {
+  const tab = tabId === undefined ? undefined : await chrome.tabs.get(tabId).catch(() => undefined);
+  const w = await (tab ? chrome.windows.get(tab.windowId) : chrome.windows.getLastFocused({ windowTypes: ["normal"] })).catch(() => undefined);
+  if (w?.left === undefined || w.top === undefined || w.width === undefined || w.height === undefined) return {};
+  return { left: Math.round(w.left + Math.max(0, (w.width - width) / 2)), top: Math.round(w.top + Math.max(0, (w.height - height) / 3)) };
+}
+
 function openPasskeyWindow(t: string, req: PasskeyRequest): void {
-  void chrome.windows
-    .create({ url: chrome.runtime.getURL("passkey.html#" + t), type: "popup", width: 420, height: 560, focused: true })
+  const size = { width: 420, height: 560 };
+  void centeredOver(req.frame.tabId, size.width, size.height)
+    .then((at) => chrome.windows.create({ url: chrome.runtime.getURL("passkey.html#" + t), type: "popup", ...size, ...at, focused: true }))
     .then((w) => {
       if (passkeyRequests.has(t)) req.windowId = w?.id;
       else if (w?.id !== undefined) void chrome.windows?.remove(w.id).catch(() => {});
@@ -986,8 +998,10 @@ async function openPopup(): Promise<void> {
     await chrome.action.openPopup();
   } catch {
     // Safari on iOS has no windows: a tab instead.
-    if (chrome.windows) await chrome.windows.create({ url: chrome.runtime.getURL("popup.html?window=1"), type: "popup", width: 380, height: 600 });
-    else await chrome.tabs.create({ url: chrome.runtime.getURL("popup.html") });
+    if (chrome.windows) {
+      const size = { width: 380, height: 600 };
+      await chrome.windows.create({ url: chrome.runtime.getURL("popup.html?window=1"), type: "popup", ...size, ...(await centeredOver(undefined, size.width, size.height)) });
+    } else await chrome.tabs.create({ url: chrome.runtime.getURL("popup.html") });
   }
 }
 
