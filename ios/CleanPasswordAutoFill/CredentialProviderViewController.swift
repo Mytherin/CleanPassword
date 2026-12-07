@@ -29,7 +29,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         super.viewDidAppear(animated)
         guard !askedBiometrics else { return }
         askedBiometrics = true
-        Task { await model.tryBiometrics() }
+        Task {
+            // CleanPassword used within "Lock After": no PIN or Face ID.
+            if await model.resume() { return }
+            await model.tryBiometrics()
+        }
     }
 
     /// The list of logins for the sites the app or page asks about.
@@ -179,6 +183,23 @@ final class ExtensionModel: ObservableObject {
         context()?.completeExtensionConfigurationRequest()
     }
 
+    /// Unlocks without asking, with the key kept since CleanPassword (the
+    /// app or AutoFill) was last used, if "Lock After" hasn't passed since.
+    /// Not for passkeys: they tell the site the user was verified just now
+    /// (Face ID, the PIN or the master password), so that's still asked.
+    func resume() async -> Bool {
+        guard mode != .configured, mode != .register, passkeyRequest == nil, wantedPasskey == nil, !unlocked, !busy else { return false }
+        guard let saved = SavedVault.load(), let id = info?.vaultId, let key = SessionKey.read(vaultId: id) else { return false }
+        busy = true
+        defer { busy = false }
+        guard let s = try? await Task.detached(operation: { try VaultSession.unlockWithKey(saved: saved, key: key) }).value else {
+            SessionKey.remove(vaultId: id)
+            return false
+        }
+        await opened(s, from: saved)
+        return true
+    }
+
     /// Face ID, once the sheet is on screen (the controller's viewDidAppear,
     /// or the Use Face ID button): asked any earlier, while iOS is still
     /// presenting the extension, it can fail without a prompt.
@@ -244,6 +265,8 @@ final class ExtensionModel: ObservableObject {
         session = s
         lastSaved = saved
         unlocked = true
+        // Using AutoFill counts as using CleanPassword: "Lock After" from now.
+        if let id = info?.vaultId { SessionKey.remember(key: s.key(), vaultId: id) }
         // The suggestions above the keyboard, in case iOS has none yet (the
         // app last registered them before AutoFill was turned on).
         SuggestionStore.update(with: s.items())

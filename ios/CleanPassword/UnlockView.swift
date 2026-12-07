@@ -88,6 +88,11 @@ struct UnlockView: View {
             return
         }
         guard !busy else { return }
+        // Back before "Lock After" passed: no PIN.
+        busy = true
+        let resumed = await store.resume()
+        busy = false
+        if resumed { return }
         if store.offerBiometrics, store.biometricsOn {
             busy = true
             let unlocked = await store.unlockWithBiometrics()
