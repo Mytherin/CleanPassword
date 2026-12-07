@@ -49,6 +49,7 @@ A password manager that looks and behaves like Apple's Passwords app, whose vaul
   - Requests CleanPassword can't serve go to Chrome as if it weren't installed: embedded frames, keys other than P-256, and sites it has no passkey for.
 - **Shortcuts:** Ctrl+Shift+L (⌘⇧L) fills the best login saved for the page's own host, Ctrl+Shift+9 fills a strong password, Ctrl+Shift+Y opens the popup. The right-click menu offers the same.
 - **Auto-lock** after 15 minutes without use (configurable), and when the computer locks.
+- **Touch ID on the Mac** (Settings → Unlock with Touch ID). As with Bitwarden's desktop app, a small Mac app, CleanPassword Helper (`mac/`), keeps the vault key in the keychain behind Touch ID, and Chrome starts it when needed. The popup asks for Touch ID as it opens. See [mac/README.md](mac/README.md).
 
 ### iPhone app
 
@@ -90,11 +91,12 @@ A password manager that looks and behaves like Apple's Passwords app, whose vaul
 | **Each device** (the extension's IndexedDB, out of content scripts' reach; or a file in the iOS App Group, protected while the phone is locked) | The S3 settings and `vault.json` in clear. Everything else is sealed with the vault key: the **AWS access key**, the items, and sync state. |
 | **Chrome, while unlocked** | The vault key in `chrome.storage.session`: memory only, not readable by content scripts. Removed when the vault locks. |
 | **iPhone, with Face ID on** | The vault key in the keychain, `ThisDeviceOnly` and `biometryCurrentSet`. |
+| **Mac, with Touch ID on in Chrome** | The vault key in CleanPassword Helper's keychain item, `ThisDeviceOnly` and `biometryCurrentSet`, kept per extension (by the origin Chrome reports), so other extensions allowed to start the helper can't read it. |
 
 **Keys.**
 - **Master key:** Argon2id of the master password, with 46 MiB memory, 3 passes and 1 lane. That's above OWASP's recommendation and fits iOS's AutoFill memory limit. The settings are stored with the vault, so they can be raised later.
 - **Vault key:** 32 random bytes, wrapped by the master key. Changing the master password makes a new one (and seals `vault.bin` again with it); `vault.json` keeps the last few earlier keys sealed with the new one, so a device that last unlocked before the change can still open what it kept, once it's unlocked with the new password.
-- **Passkeys** tell sites the user was verified (the UV flag) only when they were: on the iPhone, Face ID, a PIN or the master password; in Chrome, the master password entered in the last two minutes, which a site that requires verification gets asked for.
+- **Passkeys** tell sites the user was verified (the UV flag) only when they were: on the iPhone, Face ID, a PIN or the master password; in Chrome, the master password (or Touch ID) entered in the last two minutes, which a site that requires verification gets asked for.
 
 **Encryption.** Everything is sealed with XChaCha20-Poly1305 and a random nonce. The associated data names the vault (and what's sealed), so ciphertexts can't be moved between vaults. Keys are wiped from memory when dropped.
 
@@ -230,6 +232,7 @@ wasm/        the core for the extension (wasm-bindgen)
 ffi/         the core for Swift (UniFFI)
 extension/   Chrome MV3 extension (TypeScript, esbuild); test/ runs it in Chrome
 ios/         SwiftUI app, AutoFill extension, tests (XcodeGen project)
+mac/         CleanPassword Helper: Touch ID for Chrome on the Mac (native messaging; XcodeGen project)
 docs/        autofill design and research
 ```
 

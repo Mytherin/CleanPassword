@@ -30,6 +30,9 @@
     "contextMenus",
     "privacy"
   ],
+  "optional_permissions": [
+    "nativeMessaging"
+  ],
   "host_permissions": [
     "https://*.amazonaws.com/*"
   ],

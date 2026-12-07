@@ -91,6 +91,8 @@ export interface Settings {
   /** Turn off Chrome's own offer to save passwords, so the two don't compete
    *  (Chrome turns it back on when the extension is disabled or removed). */
   replaceChrome: boolean;
+  /** Unlock with Touch ID, through CleanPassword Helper (on the Mac). */
+  touchId: boolean;
   recipe: Recipe;
 }
 
@@ -102,6 +104,7 @@ export const DEFAULT_SETTINGS: Settings = {
   neverSave: [],
   menuOff: [],
   replaceChrome: true,
+  touchId: false,
   recipe: { kind: "apple" },
 };
 

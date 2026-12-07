@@ -10,3 +10,6 @@
 /extension/test/dist-test
 /extension/test/build
 /ios/*/*.entitlements
+/mac/*.xcodeproj
+/mac/*/*.entitlements
+/mac/*/Info.plist
