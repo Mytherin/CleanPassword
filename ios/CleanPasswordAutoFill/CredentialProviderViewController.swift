@@ -441,6 +441,29 @@ final class ExtensionModel: ObservableObject {
         }
     }
 
+    /// Changing a site's password. iOS fills what the extension hands back
+    /// as the login's current password, so on a change-password form a new
+    /// password would land in "Current Password". Instead: the new password
+    /// is saved on the login (the old one goes into its history) and copied,
+    /// and the old one is filled, where iOS puts it: the current-password
+    /// field. The new one is then pasted into "New" and "Confirm".
+    func changePassword(itemId: String, to newPassword: String) async {
+        guard let s = session, let item = s.get(id: itemId) else { return }
+        busy = true
+        defer { busy = false }
+        let old = item.fields.password
+        var f = item.fields
+        f.password = newPassword
+        do {
+            _ = try s.update(id: itemId, fields: f)
+            try await saveAndSync(s)
+            copySecret(newPassword)
+            complete(user: f.username, password: old)
+        } catch {
+            self.error = message(error)
+        }
+    }
+
     /// The logins a new passkey can go on.
     @Published var registrationLogins: [SuggestedLogin] = []
 
@@ -499,6 +522,57 @@ struct NewLoginForm: View {
         .navigationTitle("New Password")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if password.isEmpty { password = model.newPassword() } }
+    }
+}
+
+/// Changing the password of a login saved for the site: a strong new
+/// password goes on the login and to the clipboard, and the old one is
+/// filled into the form's current-password field.
+struct ChangePasswordForm: View {
+    @EnvironmentObject var model: ExtensionModel
+    @State private var target = ""
+    @State private var password = ""
+
+    var body: some View {
+        Form {
+            if model.matches.count > 1 {
+                Section("Login") {
+                    Picker("Login", selection: $target) {
+                        ForEach(model.matches) { l in Text(l.username.isEmpty ? l.name : "\(l.name) (\(l.username))").tag(l.id) }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
+            }
+            Section {
+                HStack {
+                    Text(password).font(.body.monospaced())
+                    Spacer()
+                    Button { password = model.newPassword() } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Another Password")
+                }
+            } header: {
+                Text("New Password")
+            } footer: {
+                Text("Saved on the login (the old password stays in its history) and copied. The current password is filled in: then paste the new one into New Password and Confirm.")
+            }
+            if let e = model.error { Section { Text(e).foregroundStyle(.red) } }
+            Section {
+                Button {
+                    Task { await model.changePassword(itemId: target, to: password) }
+                } label: {
+                    HStack { Text("Save, Fill Current and Copy New"); Spacer(); if model.busy { ProgressView() } }
+                }
+                .disabled(model.busy || password.isEmpty || target.isEmpty)
+            }
+        }
+        .navigationTitle("Change Password")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if password.isEmpty { password = model.newPassword() }
+            if target.isEmpty { target = model.matches.first?.id ?? "" }
+        }
     }
 }
 
@@ -657,6 +731,13 @@ struct ExtensionView: View {
                         NewLoginForm()
                     } label: {
                         Label(model.site.isEmpty ? "New Password" : "New Password for \(model.site)", systemImage: "plus.circle")
+                    }
+                    if !model.matches.isEmpty {
+                        NavigationLink {
+                            ChangePasswordForm()
+                        } label: {
+                            Label("Change Password", systemImage: "arrow.triangle.2.circlepath")
+                        }
                     }
                 }
             }

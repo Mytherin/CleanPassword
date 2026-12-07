@@ -31,7 +31,7 @@ The evidence is anecdotal: forums, store reviews and comparisons. There's no rig
    - A field that was ever `type=password` stays a password field when a show-password toggle makes it text (Firefox's `hasBeenTypePassword`).
 2. **Grouping.**
    - Fields are grouped by their `<form>`.
-   - Without one, a password field and the fields before it, up to their lowest common ancestor, make a group.
+   - Without one, a password field and the fields before it, up to their lowest common ancestor, make a group; so do the password fields right after it, with no other field between (a change-password form whose fields each sit in a wrapper of their own).
    - Other formless fields are grouped by their nearest form-like container.
 3. **Roles.**
    - **Autocomplete attributes** are used only when they're consistent within the group (Chromium's rule). That means at most one `username`, at most one `current-password`, at most two `new-password`, and password tokens only on password fields.

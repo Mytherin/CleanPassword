@@ -216,6 +216,13 @@ function group(fields: FieldInfo[]): Map<Element, FieldInfo[]> {
     const nearest = before[before.length - 1];
     let root = nearest ? lowestCommonAncestor(p.el, nearest.el) : null;
     root ??= parentOf(parentOf(p.el) ?? p.el) ?? p.el;
+    // Password fields right after it, with no other field between (a change
+    // password's current, new and confirm, each in a wrapper of its own with
+    // a show-password button), are the same form.
+    for (const f of formless.slice(formless.indexOf(p) + 1)) {
+      if (!isPasswordish(f) || placed.has(f)) break;
+      if (!deepContains(root, f.el)) root = lowestCommonAncestor(root, f.el) ?? root;
+    }
     for (const f of formless) if (!placed.has(f) && deepContains(root, f.el)) {
       add(root, f);
       placed.add(f);

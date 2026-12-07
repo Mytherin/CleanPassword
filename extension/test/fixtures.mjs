@@ -45,6 +45,14 @@ export const fixtures = {
       <input id="n1" type="password" placeholder="New password"><input id="n2" type="password" placeholder="Repeat new password"><button>Save</button></form>`,
     expect: [{ kind: "change-password", roles: { cur: "current-password", n1: "new-password", n2: "confirm-password" } }],
   },
+  "change password without a form, each field with a show-password button": {
+    html: `<div class="panel"><h2>Change Password</h2><p><b>User name:</b></p><p>33628746</p>
+      <div class="row"><label for="cur">Current Password:</label><div class="wrap"><input id="cur" type="password"><button type="button">Show</button></div></div>
+      <div class="row"><label for="n1">New password:</label><div class="wrap"><input id="n1" type="password"><button type="button">Show</button></div></div>
+      <div class="row"><label for="n2">Confirm New Password:</label><div class="wrap"><input id="n2" type="password"><button type="button">Show</button></div></div>
+      <button type="button">Submit</button></div>`,
+    expect: [{ kind: "change-password", roles: { cur: "current-password", n1: "new-password", n2: "confirm-password" } }],
+  },
   "newsletter box is not a sign-in": {
     html: `<footer><form><label>Subscribe to our newsletter <input id="nl" type="email" placeholder="Your email"></label><button>Subscribe</button></form></footer>`,
     expect: [],
