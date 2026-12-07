@@ -67,9 +67,17 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     }
     #endif
 
-    /// A suggestion above the keyboard was picked. The vault is locked
-    /// whenever the extension starts, so this always needs the user (Face ID).
+    /// A suggestion above the keyboard was picked, or "Use Passkey" in
+    /// Safari's sign-in sheet. The vault is locked whenever the extension
+    /// starts. A passkey is signed here, after Face ID, without the
+    /// extension's screen: from the sign-in sheet iOS may not show that
+    /// screen at all (tapping Use Passkey did nothing, on amazon.com).
+    /// Anything else, or without Face ID, needs the screen.
     override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) {
+        if let p = credentialRequest as? ASPasskeyCredentialRequest, let identity = p.credentialIdentity as? ASPasskeyCredentialIdentity {
+            Task { await model.passkeyWithoutInterface(request: p, identity: identity) }
+            return
+        }
         extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.userInteractionRequired.rawValue))
     }
 
@@ -402,16 +410,50 @@ final class ExtensionModel: ObservableObject {
     func usePasskey(item: String, credential: Data) async {
         guard let s = session, let r = passkeyRequest else { return }
         do {
-            let sig = try s.assertPasskey(itemId: item, credentialId: credential, rpId: r.rpId, clientDataHash: r.clientDataHash)
-            // A sign-in changes nothing that must be kept: it goes ahead
-            // even if saving fails.
-            if s.hasUnsyncedChanges() { try? await saveAndSync(s) }
-            let answer = ASPasskeyAssertionCredential(
-                userHandle: sig.userHandle, relyingParty: r.rpId, signature: sig.signature, clientDataHash: r.clientDataHash,
-                authenticatorData: sig.authenticatorData, credentialID: sig.credentialId)
-            context()?.completeAssertionRequest(using: answer, completionHandler: nil)
+            try await signIn(s, r, item: item, credential: credential)
         } catch {
             self.error = message(error)
+        }
+    }
+
+    /// Signs the request with the passkey and hands the answer to iOS.
+    private func signIn(_ s: VaultSession, _ r: PasskeyRequest, item: String, credential: Data) async throws {
+        let sig = try s.assertPasskey(itemId: item, credentialId: credential, rpId: r.rpId, clientDataHash: r.clientDataHash)
+        // A sign-in changes nothing that must be kept: it goes ahead even
+        // if saving fails.
+        if s.hasUnsyncedChanges() { try? await saveAndSync(s) }
+        let answer = ASPasskeyAssertionCredential(
+            userHandle: sig.userHandle, relyingParty: r.rpId, signature: sig.signature, clientDataHash: r.clientDataHash,
+            authenticatorData: sig.authenticatorData, credentialID: sig.credentialId)
+        context()?.completeAssertionRequest(using: answer, completionHandler: nil)
+    }
+
+    /// A passkey picked in Safari's sign-in sheet or above the keyboard,
+    /// with no screen of the extension's: unlocked with Face ID (which iOS
+    /// allows here, and which is the user verification), then signed. If
+    /// Face ID isn't set up, is cancelled or fails, or the passkey can't
+    /// be used, iOS is asked for the extension's screen instead (the PIN,
+    /// the master password, and what went wrong).
+    func passkeyWithoutInterface(request p: ASPasskeyCredentialRequest, identity: ASPasskeyCredentialIdentity) async {
+        guard let saved = SavedVault.load(), let id = info?.vaultId, BiometricKey.exists(vaultId: id) else {
+            return fail(.userInteractionRequired)
+        }
+        let rpId = identity.relyingPartyIdentifier
+        let key = await Task.detached { BiometricKey.readKey(vaultId: id, reason: "Sign in to \(rpId)") }.value
+        guard case .success(let k) = key,
+              let s = try? await Task.detached(operation: { try VaultSession.unlockWithKey(saved: saved, key: k) }).value
+        else {
+            return fail(.userInteractionRequired)
+        }
+        session = s
+        lastSaved = saved
+        SuggestionStore.update(with: s.items())
+        let r = PasskeyRequest(rpId: rpId, clientDataHash: p.clientDataHash, allowed: [identity.credentialID])
+        passkeyRequest = r
+        do {
+            try await signIn(s, r, item: identity.recordIdentifier ?? "", credential: identity.credentialID)
+        } catch {
+            fail(.userInteractionRequired)
         }
     }
 
