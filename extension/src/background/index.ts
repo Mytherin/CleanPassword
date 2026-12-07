@@ -320,13 +320,15 @@ function frameOf(sender: chrome.runtime.MessageSender): FrameRef | null {
   return { tabId: sender.tab.id, frameId: sender.frameId, documentId: (sender as { documentId?: string }).documentId, url: sender.url, origin };
 }
 
-/** The top page's URL if the frame is embedded from another site, else null. */
+/** The top page's URL if the frame is embedded from another site, else null.
+ *  Sites sharing one sign-in are one site (iCloud's sign-in is a frame from
+ *  apple.com). */
 async function embeddingPage(f: FrameRef): Promise<string | null> {
   if (f.frameId === 0) return null;
   const top = await chrome.webNavigation.getFrame({ tabId: f.tabId, frameId: 0 }).catch(() => null);
   if (!top?.url) return "an unknown page";
-  const a = core.registrableDomain(hostOf(f.url));
-  const b = core.registrableDomain(hostOf(top.url));
+  const a = core.siteKey(core.registrableDomain(hostOf(f.url)));
+  const b = core.siteKey(core.registrableDomain(hostOf(top.url)));
   return a === b ? null : hostOf(top.url);
 }
 
@@ -334,6 +336,21 @@ async function embeddingPage(f: FrameRef): Promise<string | null> {
 async function stillThere(f: FrameRef): Promise<boolean> {
   const now = await chrome.webNavigation.getFrame({ tabId: f.tabId, frameId: f.frameId }).catch(() => null);
   return !!now?.url && originOf(now.url) === f.origin;
+}
+
+/** A field's box as a frame sends it: four finite numbers. */
+function boxFrom(v: unknown): { x: number; y: number; width: number; height: number } | null {
+  const r = v as Record<string, unknown> | null;
+  const n = (k: string) => (typeof r?.[k] === "number" && Number.isFinite(r[k]) ? (r[k] as number) : null);
+  const [x, y, width, height] = [n("x"), n("y"), n("width"), n("height")];
+  if (x === null || y === null || width === null || height === null || width < 0 || height < 0) return null;
+  return { x, y, width, height };
+}
+
+/** To the top page showing a frame's menu. */
+async function toTop(m: { frame: FrameRef; hoisted?: { topDocumentId?: string } }, msg: unknown): Promise<unknown> {
+  const id = m.hoisted?.topDocumentId;
+  return chrome.tabs.sendMessage(m.frame.tabId, msg, id ? { documentId: id } : { frameId: 0 }).catch(() => null);
 }
 
 async function sendToFrame(f: FrameRef, msg: unknown): Promise<unknown> {
@@ -362,6 +379,9 @@ interface MenuCtx {
   embeddedIn: string | null;
   suggestion: string | null;
   created: number;
+  /** Shown by the tab's top page (for a field in one of its frames), in
+   *  this document of it. */
+  hoisted?: { topDocumentId?: string };
 }
 const menus = new Map<string, MenuCtx>();
 // Kept in session storage too: Chrome stops this worker after half a minute
@@ -924,9 +944,53 @@ async function fromPage(msg: Msg, sender: chrome.runtime.MessageSender): Promise
       saveMenus();
       return { token: t };
     }
-    case "menu-closed":
-      if (menus.delete(String(msg.token))) saveMenus();
+    case "menu-closed": {
+      const t = String(msg.token);
+      const m = menus.get(t);
+      if (!m || m.frame.tabId !== frame.tabId) return null;
+      menus.delete(t);
+      saveMenus();
+      // A menu the top page shows for a frame's field: the other side too.
+      if (m.hoisted) {
+        if (frame.frameId === 0) void sendToFrame(m.frame, { type: "menu-ended", token: t, refocus: !!msg.byMenu });
+        else void toTop(m, { type: "menu-hide", token: t });
+      }
       return null;
+    }
+    case "menu-hoist": {
+      // A frame's field asks for its menu to be shown by the top page: only
+      // a frame of the top page itself (the top page finds its element).
+      const t = String(msg.token);
+      const m = menus.get(t);
+      const rect = boxFrom(msg.rect);
+      const code = String(msg.code);
+      if (!m || m.hoisted || frame.frameId === 0 || !sameDocument(m.frame, frame) || !rect || !/^[0-9a-f]{32}$/.test(code)) return false;
+      const nav = await chrome.webNavigation.getFrame({ tabId: frame.tabId, frameId: frame.frameId }).catch(() => null);
+      if (nav?.parentFrameId !== 0) return false;
+      const top = await chrome.webNavigation.getFrame({ tabId: frame.tabId, frameId: 0 }).catch(() => null);
+      if (!top) return false;
+      const topDocumentId = (top as { documentId?: string }).documentId;
+      const shown = await chrome.tabs
+        .sendMessage(frame.tabId, { type: "menu-show-for-frame", token: t, frameId: frame.frameId, code, rect }, topDocumentId ? { documentId: topDocumentId } : { frameId: 0 })
+        .catch(() => false);
+      if (shown !== true) return false;
+      m.hoisted = { topDocumentId };
+      saveMenus();
+      return true;
+    }
+    case "menu-anchor":
+    case "menu-focus": {
+      // The field moved, or arrow down from it into the menu.
+      const t = String(msg.token);
+      const m = menus.get(t);
+      if (!m?.hoisted || !sameDocument(m.frame, frame)) return null;
+      if (msg.type === "menu-focus") void toTop(m, { type: "menu-focus", token: t });
+      else {
+        const rect = boxFrom(msg.rect);
+        if (rect) void toTop(m, { type: "menu-move", token: t, rect });
+      }
+      return null;
+    }
     case "webauthn":
       return webauthn(frame, msg);
     case "webauthn-cancel": {

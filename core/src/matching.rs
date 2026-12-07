@@ -10,8 +10,9 @@
 //!
 //! Sites that share one sign-in across several domains (`envato.com` and
 //! `themeforest.net`, …) come from Apple's password-manager-resources
-//! (`data/shared-credentials.json`, MIT licensed); those match too, ranked
-//! below the site's own items.
+//! (`data/shared-credentials.json`, MIT licensed), and from our own list of
+//! the ones it lacks (`data/shared-sites.json`: `apple.com` and
+//! `icloud.com`, …); those match too, ranked below the site's own items.
 //!
 //! A login saved for an `https` site is never offered on a plain `http`
 //! page: that page could be an attacker on the network.
@@ -140,7 +141,7 @@ fn secure_enough(saved: &Page, page: &Page) -> bool {
 }
 
 /// Whether a login for `saved` (a registrable domain) can be used on `page`
-/// (another one), per Apple's list of sites sharing sign-ins.
+/// (another one), per the lists of sites sharing sign-ins.
 pub fn shares_credentials(saved: &str, page: &str) -> bool {
     let s = shared();
     if let (Some(a), Some(b)) = (s.groups.get(saved), s.groups.get(page)) {
@@ -190,7 +191,9 @@ fn shared() -> &'static Shared {
             #[serde(default)]
             to: Vec<String>,
         }
-        let entries: Vec<Entry> = serde_json::from_str(include_str!("../data/shared-credentials.json")).unwrap_or_default();
+        // Apple's list, then ours (sites Apple's leaves out).
+        let mut entries: Vec<Entry> = serde_json::from_str(include_str!("../data/shared-credentials.json")).unwrap_or_default();
+        entries.extend(serde_json::from_str::<Vec<Entry>>(include_str!("../data/shared-sites.json")).unwrap_or_default());
         let mut groups = HashMap::new();
         let mut from_to = Vec::new();
         for (i, e) in entries.into_iter().enumerate() {
@@ -290,5 +293,17 @@ mod tests {
         assert!(shares_credentials("envato.com", "themeforest.net"));
         assert_eq!(q("https://envato.com", None, "https://themeforest.net/"), Some(Quality::Related));
         assert!(!shares_credentials("example.com", "themeforest.net"));
+    }
+
+    #[test]
+    fn our_shared_sites() {
+        // iCloud signs in with an Apple Account, in a frame from apple.com.
+        assert!(shares_credentials("apple.com", "icloud.com"));
+        assert!(shares_credentials("icloud.com", "apple.com"));
+        assert_eq!(q("https://appleid.apple.com", None, "https://www.icloud.com/"), Some(Quality::Related));
+        assert_eq!(site_key("apple.com"), site_key("icloud.com"));
+        assert_ne!(site_key("apple.com"), site_key("example.com"));
+        // Apple's own list still loads alongside.
+        assert!(shares_credentials("envato.com", "themeforest.net"));
     }
 }

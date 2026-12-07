@@ -6,13 +6,17 @@
 //      vault, filling through the inline menu (into a field managed like
 //      React's), a generated password on a sign-up form, the save prompt
 //      after a sign-in, what ends up in S3, the locked menu, and refusing to
-//      show the menu on a see-through page.
+//      show the menu on a see-through page; sign-in forms in frames, under a
+//      layer of the page's (iCloud's), filled from a menu the top page shows.
 //
 //   npm test     (builds first)
 
 import { createHash, verify as verifySignature } from "node:crypto";
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
@@ -102,19 +106,38 @@ const pages = {
   "/faded": `<!doctype html><title>Faded</title><style>html{opacity:.5}</style>
     <form><input id="u" autocomplete="username"><input id="p" type="password"><button>Sign in</button></form>`,
 };
-const web = createServer((req, res) => {
+function serve(req, res) {
   const url = new URL(req.url, "http://x");
   if (url.pathname.startsWith("/fixture/")) {
     const f = fixtures[decodeURIComponent(url.pathname.slice(9))];
     res.writeHead(200, { "content-type": "text/html" });
     return res.end(`<!doctype html><meta charset="utf-8"><body>${f.html}</body>`);
   }
+  if (url.pathname === "/embed") {
+    // A page with a sign-in frame (from ?src=) under an empty layer of its
+    // own that lets clicks through, as iCloud's notifications lie over
+    // Apple's sign-in frame.
+    const src = (url.searchParams.get("src") ?? "").replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+    res.writeHead(200, { "content-type": "text/html" });
+    return res.end(`<!doctype html><title>Embedded sign-in</title><style>body{margin:0}.root{position:absolute;inset:0}
+      .presenter{position:fixed;inset:0;pointer-events:none;z-index:1}.content{position:relative;z-index:0;padding:40px}</style>
+      <div class="root"><div class="presenter"></div><div class="content"><h1>Sign in</h1><iframe src="${src}" width="600" height="320" frameborder="0"></iframe></div></div>`);
+  }
   const page = pages[url.pathname];
   res.writeHead(page ? 200 : 404, { "content-type": "text/html" });
   res.end(page ?? "not found");
-});
+}
+const web = createServer(serve);
 await new Promise((r) => web.listen(0, "127.0.0.1", r));
 const WEB = `http://127.0.0.1:${web.address().port}`;
+// The same pages over https (with a certificate made here, which Chrome is
+// told to accept), for hosts Chrome only visits over https: icloud.com.
+const certDir = mkdtempSync(join(tmpdir(), "cleanpassword-test-"));
+execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-keyout", join(certDir, "key.pem"), "-out", join(certDir, "cert.pem")], { stdio: "ignore" });
+const secure = createHttpsServer({ key: readFileSync(join(certDir, "key.pem")), cert: readFileSync(join(certDir, "cert.pem")) }, serve);
+await new Promise((r) => secure.listen(0, "127.0.0.1", r));
+rmSync(certDir, { recursive: true, force: true });
+const SECURE_PORT = secure.address().port;
 const s3 = await startFakeS3();
 
 // The built extension, allowed to reach the fake S3 server.
@@ -129,11 +152,13 @@ const browser = await puppeteer.launch({
   executablePath: chrome,
   headless: true,
   enableExtensions: [ext],
-  // *.example.com: two hosts of one domain (www and signin.cloud), on the same server.
-  args: ["--no-first-run", "--no-default-browser-check", "--window-size=1200,900", "--host-resolver-rules=MAP *.example.com 127.0.0.1"],
+  // *.example.com: two hosts of one domain (www and signin.cloud), on the same server;
+  // www.icloud.com and idmsa.apple.com there too, as iCloud's sign-in.
+  args: ["--no-first-run", "--no-default-browser-check", "--window-size=1200,900", "--host-resolver-rules=MAP *.example.com 127.0.0.1, MAP *.icloud.com 127.0.0.1, MAP *.apple.com 127.0.0.1", "--ignore-certificate-errors"],
   defaultViewport: { width: 1200, height: 900 },
   // Scrollbars as on Windows and Linux (puppeteer hides them by default).
   ignoreDefaultArgs: ["--hide-scrollbars"],
+  acceptInsecureCerts: true,
 });
 
 try {
@@ -188,6 +213,8 @@ try {
     const otherId = await ask("add", { data: { kind: "login", name: "Other bank", username: "bob@example.org", password: "x", uris: [{ uri: "https://bank.example.org" }], totp: "", notes: "", folder: "", favorite: false, fields: [] } });
     await popup.reload();
     await popup.waitForSelector("input.search");
+    // The tiles come once the folders have loaded.
+    await popup.waitForFunction(() => [...document.querySelectorAll("button.tile")].some((b) => b.querySelector(".tile-title")?.textContent === "All"));
     await popup.evaluate(() => [...document.querySelectorAll("button.tile")].find((b) => b.querySelector(".tile-title")?.textContent === "All").click());
     await popup.waitForSelector('input.search[placeholder="Search All"]');
     const shown = () => popup.$$eval(".content .row .title", (r) => r.map((e) => e.textContent));
@@ -625,6 +652,48 @@ try {
     () => ({ u: window.sr.getElementById("u").value, p: window.sr.getElementById("p").value }),
   );
 
+  // A sign-in form in a frame, under an empty layer of the page's that lets
+  // clicks through (iCloud's notifications over Apple's sign-in frame): Chrome
+  // reports anything in the frame covered, so the top page shows the menu,
+  // above everything. From another site, the menu warns and asks to confirm;
+  // from a site sharing sign-ins with the page's (apple.com and icloud.com),
+  // it doesn't.
+  const PORT = web.address().port;
+  await ask("add", { data: { kind: "login", name: "Apple Account", username: "pat@icloud.com", password: "apple-Passw0rd", uris: [{ uri: `https://apple.com:${SECURE_PORT}` }], totp: "", notes: "", folder: "", favorite: false, fields: [] } });
+  const fillsEmbedded = async (name, top, src, login, expected, crossSite) => {
+    await tab.goto(`${top}/embed?src=${encodeURIComponent(src)}`);
+    await sleep(800);
+    const inner = tab.frames().find((f) => f.url().startsWith(src));
+    if (!inner) return check(name, false, "no sign-in frame");
+    await inner.click("#u");
+    const f = await waitForFrame(tab, "menu.html");
+    if (!f) return check(name, false, "no menu");
+    check(`${name}: the menu is the top page's`, f.parentFrame() === tab.mainFrame(), f.parentFrame()?.url());
+    await f.waitForSelector(".list .row");
+    await sleep(700);
+    check(`${name}: ${crossSite ? "warns of another site" : "no warning"}`, !!(await f.$(".warn")) === crossSite);
+    const row = async () => {
+      for (const r of await f.$$(".list .row")) if ((await r.$eval(".title", (e) => e.textContent)) === login) return r;
+      return null;
+    };
+    const first = await row();
+    if (!first) return check(name, false, `no ${login} row`);
+    await first.click();
+    if (crossSite) {
+      await sleep(300);
+      const again = await row();
+      const sub = await again?.$eval(".sub", (e) => e.textContent);
+      check(`${name}: asks to confirm`, /Click again/.test(sub ?? ""), sub);
+      await again?.click();
+    }
+    await sleep(800);
+    const v = await inner.evaluate(() => ({ u: document.getElementById("u").value, p: document.getElementById("p").value }));
+    check(name, v.u === expected[0] && v.p === expected[1], JSON.stringify(v));
+    check(`${name}: the menu closes`, !(await waitForFrame(tab, "menu.html", 300)));
+  };
+  await fillsEmbedded("fills a sign-in frame from another site, under a layer of the page's", `http://www.example.com:${PORT}`, `${WEB}/login`, "Test site", ["alice@example.com", "s3cret-Passw0rd"], true);
+  await fillsEmbedded("fills Apple's sign-in frame in iCloud's page", `https://www.icloud.com:${SECURE_PORT}`, `https://idmsa.apple.com:${SECURE_PORT}/login`, "Apple Account", ["pat@icloud.com", "apple-Passw0rd"], false);
+
   // The page can't move the focus into the menu (to have a key press pick a
   // login it didn't choose).
   await tab.goto(`${WEB}/login`);
@@ -702,6 +771,7 @@ try {
 } finally {
   await browser.close();
   web.close();
+  secure.close();
   s3.server.close();
   rmSync(ext, { recursive: true, force: true });
 }

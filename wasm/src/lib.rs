@@ -470,6 +470,13 @@ pub fn import_needs_password(text: &str) -> bool {
     import::needs_password(text)
 }
 
+/// One key per site: the registrable domain, or the group of domains sharing
+/// one sign-in (`apple.com` and `icloud.com` have the same key).
+#[wasm_bindgen(js_name = siteKey)]
+pub fn site_key(domain: &str) -> String {
+    cleanpassword_core::matching::site_key(domain)
+}
+
 /// The registrable domain of a host (`www.example.co.uk` → `example.co.uk`).
 #[wasm_bindgen(js_name = registrableDomain)]
 pub fn registrable_domain(host: &str) -> String {

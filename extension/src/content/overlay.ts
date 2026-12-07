@@ -4,7 +4,9 @@
 // shows (the logins) or click it with script (events don't cross into a
 // cross-origin frame, and the menu only acts on trusted clicks). The iframe
 // sits in a closed shadow root on an element with a random name, shown in
-// the top layer (a popover) above everything the page has.
+// the top layer (a popover) above everything the page has. For a field in a
+// frame of the page, the top page shows it, placed by the field's box in
+// that frame (see "The inline menu" in index.ts).
 //
 // Against clickjacking (pages making the menu invisible, or covering it, to
 // trick a click: the 2025 "DOM-based extension clickjacking" attacks), the
@@ -57,6 +59,9 @@ export class Overlay {
   private foreignMutations = 0;
   private reshown: number[] = [];
   private anchor: HTMLElement | null = null;
+  /** Where the field is, when it isn't `anchor` itself: a field in a frame
+   *  of the page, `anchor` being that frame's element (see showFor). */
+  private rectOf: (() => DOMRect) | null = null;
   private token = "";
   /** The frame has loaded our page (it has messaged us). Until then its
    *  window is the initial about:blank, of the page's origin, and posting to
@@ -67,7 +72,10 @@ export class Overlay {
    *  above them. Only ones opened since can cover it. */
   private beneath = new Set<Element>();
   private timer: ReturnType<typeof setInterval> | undefined;
-  onClose: (() => void) | null = null;
+  /** `byMenu`: the menu closed itself (a login picked, Escape in it). */
+  onClose: ((byMenu: boolean) => void) | null = null;
+  /** Whether it may stay open, asked while it's shown (unset: yes). */
+  keepOpen: (() => boolean) | null = null;
   disabled = false;
 
   constructor(private page: "menu.html" | "prompt.html", private placement: "below" | "corner") {
@@ -103,11 +111,12 @@ export class Overlay {
     return this.host;
   }
 
-  show(token: string, anchor: HTMLElement | null): void {
+  show(token: string, anchor: HTMLElement | null, rectOf: (() => DOMRect) | null = null): void {
     if (this.disabled) return;
     this.close();
     if (pageLooksHostile(anchor)) return;
     this.anchor = anchor;
+    this.rectOf = rectOf;
     const host = document.createElement(randomName());
     host.setAttribute("data-cleanpassword", "");
     host.setAttribute("popover", "manual");
@@ -155,7 +164,7 @@ export class Overlay {
     this.timer = setInterval(() => this.guard(), 250);
   }
 
-  close(): void {
+  close(byMenu = false): void {
     clearInterval(this.timer);
     this.observer?.disconnect();
     this.host?.remove();
@@ -163,7 +172,14 @@ export class Overlay {
     this.host = null;
     this.frame = null;
     this.anchor = null;
-    if (was) this.onClose?.();
+    this.rectOf = null;
+    this.keepOpen = null;
+    if (was) this.onClose?.(byMenu);
+  }
+
+  /** The field's box in this window. */
+  private anchorRect(): DOMRect {
+    return this.rectOf ? this.rectOf() : this.anchor!.getBoundingClientRect();
   }
 
   /** Keyboard users: arrow down from the field into the menu. */
@@ -224,7 +240,7 @@ export class Overlay {
       this.left = Math.max(4, view.width - this.width - 12);
       room = view.height - 24;
     } else {
-      const r = this.anchor.getBoundingClientRect();
+      const r = this.anchorRect();
       // Whole pixels: a frame of fractional width shows its page a pixel
       // narrower than that page lays out, and Chrome then reports the menu
       // as not entirely visible, ignoring every click (as on AWS's sign-in).
@@ -252,9 +268,10 @@ export class Overlay {
     if (!host) return;
     if (!host.isConnected || (this.anchor && !this.anchor.isConnected)) return this.close();
     if (pageLooksHostile(this.anchor)) return this.close();
+    if (this.keepOpen && !this.keepOpen()) return this.close();
     const view = viewport();
     if (this.anchor) {
-      const r = this.anchor.getBoundingClientRect();
+      const r = this.anchorRect();
       if (r.bottom < 0 || r.top > view.height) return this.close();
     }
     this.position();
@@ -304,7 +321,7 @@ export class Overlay {
     }
     if (m.type === "close") {
       const anchor = this.anchor;
-      this.close();
+      this.close(true);
       if (anchor && this.placement === "below") (anchor as HTMLElement).focus({ preventScroll: true });
     }
   }
