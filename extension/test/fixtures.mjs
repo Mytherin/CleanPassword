@@ -89,6 +89,26 @@ export const fixtures = {
     html: `<form><input id="cc" autocomplete="cc-number"><input id="cvc" name="cvc" type="password"><button>Pay</button></form>`,
     expect: [],
   },
+  "masked security-question answers are not passwords": {
+    html: `<h1>Reactivate your account</h1><form action="#" method="post">
+      <label for="fn">First Name</label><input id="fn" name="firstName" type="text">
+      <label for="em">Email Address</label><input id="em" name="email" type="email" disabled>
+      <label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="off">
+      <label for="pc">Confirm Password</label><input id="pc" name="passwordConfirm" type="password" autocomplete="off">
+      <label for="q1">Question 1</label><input id="q1" name="challengeQuestion[0]" type="text" placeholder="Type in a unique question, or select one from the list">
+      <label for="a1">Answer 1</label><input id="a1" name="challengeAnswer[0]" type="password" placeholder="Answer 1">
+      <label for="q2">Question 2</label><input id="q2" name="challengeQuestion[1]" type="text" placeholder="Type in a unique question, or select one from the list">
+      <label for="a2">Answer 2</label><input id="a2" name="challengeAnswer[1]" type="password" placeholder="Answer 2">
+      <label for="q3">Question 3</label><input id="q3" name="challengeQuestion[2]" type="text" placeholder="Type in a unique question, or select one from the list">
+      <label for="a3">Answer 3</label><input id="a3" name="challengeAnswer[2]" type="password" placeholder="Answer 3">
+      <button type="submit">Activate</button></form>`,
+    expect: [{ kind: "signup", roles: { em: "username", pw: "new-password", pc: "confirm-password" } }],
+  },
+  "a security answer in a sign-in form is not the password": {
+    html: `<h1>Sign in</h1><form><input id="u" name="username"><input id="p" name="password" type="password">
+      <label for="sa">Security question: your first pet?</label><input id="sa" name="secAnswer" type="password"><button type="submit">Sign in</button></form>`,
+    expect: [{ kind: "login", roles: { u: "username", p: "current-password" } }],
+  },
   "show-password toggle keeps the role": {
     html: `<form><input id="u" autocomplete="username"><input id="p" type="password"><button>Log in</button></form>
       <script>window.toggle = () => document.getElementById("p").type = "text";</script>`,

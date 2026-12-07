@@ -344,7 +344,9 @@ function classifyGroup(root: Element, fields: FieldInfo[]): Group {
   const useAc = autocompleteUsable(fields);
   const acOf = (f: FieldInfo) => (useAc ? f.ac[f.ac.length - 1] ?? "" : "");
 
-  const passwords = fields.filter((f) => isPasswordish(f) && f.visible && !K.NOT_PASSWORD_RE.test(f.text) && !isOtp(f, false) && acOf(f) !== "one-time-code");
+  const passwords = fields.filter(
+    (f) => isPasswordish(f) && f.visible && !K.NOT_PASSWORD_RE.test(f.text) && !(K.SECURITY_ANSWER_RE.test(f.text) && !K.PASSWORD_RE.test(f.text)) && !isOtp(f, false) && acOf(f) !== "one-time-code",
+  );
   const otherVisible = fields.filter((f) => !isPasswordish(f) && f.visible).length;
 
   // One-time codes.

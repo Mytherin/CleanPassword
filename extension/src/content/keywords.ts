@@ -22,6 +22,11 @@ export const ONE_TIME_RE =
  *  passwords. */
 export const NOT_PASSWORD_RE = /ssn|social.?security.?(num(ber)?|#)*|cvc|cvv|cvn|csc|security.?code|card.?verif/i;
 
+/** Answers to security (challenge) questions: often masked like passwords,
+ *  but never the password. */
+export const SECURITY_ANSWER_RE =
+  /answer|antwoord|antwort|r[ée]ponse|respuesta|resposta|risposta|(?:security|secret|challenge|memorable).?(?:question|word)|sicherheitsfrage|beveiligingsvraag|geheime.?vraag/i;
+
 /** Bitwarden UsernameFieldNames (unambiguous). */
 export const USERNAME_WORDS = [
   "username", "user name", "userid", "user id", "customer id", "login id", "benutzername", "benutzer name", "benutzerid",
