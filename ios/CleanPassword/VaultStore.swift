@@ -24,17 +24,21 @@ final class VaultStore: ObservableObject {
     @Published var lastSync: Date?
     @Published var notice: String?
 
-    /// Lock after this many seconds in the background (0: at once).
-    @AppStorage("autoLockSeconds") var autoLockSeconds = 300
+    /// Lock after this many seconds in the background (0: at once). Until
+    /// then, the app and AutoFill open again without the PIN.
+    @AppStorage(SessionKey.autoLockKey, store: SessionKey.defaults) var autoLockSeconds = SessionKey.defaultAutoLock
     private var backgroundedAt: Date?
 
     init() {
+        SessionKey.migrateAutoLock()
         refreshPhase()
         // Locked as the iPhone locks (whatever the auto-lock delay): the
-        // passwords aren't left decrypted in memory on a locked phone.
+        // passwords aren't left decrypted in memory on a locked phone. The
+        // key is kept (readable only once the iPhone is unlocked again), so
+        // coming back before "Lock After" needs no PIN.
         NotificationCenter.default.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                if self?.phase == .unlocked { self?.lock() }
+                if self?.phase == .unlocked { self?.lock(keepingKey: true) }
             }
         }
     }
@@ -91,6 +95,25 @@ final class VaultStore: ObservableObject {
         return true
     }
 
+    /// Unlocks without asking, with the key kept since CleanPassword was
+    /// last used, if "Lock After" hasn't passed since. False if it has.
+    func resume() async -> Bool {
+        guard case .locked = phase, let saved = SavedVault.load(), let id = vaultId, let key = SessionKey.read(vaultId: id) else { return false }
+        guard let s = try? await Core.shared.detached({ try VaultSession.unlockWithKey(saved: saved, key: key) }) else {
+            SessionKey.remove(vaultId: id)
+            return false
+        }
+        await opened(s, from: saved)
+        return true
+    }
+
+    /// Keeps the key until "Lock After" from now (or forgets it, with
+    /// "Immediately").
+    func rememberKey() async {
+        guard phase == .unlocked, let id = vaultId, let key = try? await Core.shared.run({ $0.key() }) else { return }
+        SessionKey.remember(key: key, vaultId: id)
+    }
+
     /// Unlocks with the PIN. Nil when unlocked, else what to tell the user
     /// (a wrong PIN, how many tries are left, or that PIN unlock is off).
     func unlockWithPin(_ pin: String) async -> String? {
@@ -136,6 +159,7 @@ final class VaultStore: ObservableObject {
         // iPhone moved to the new vault key.
         if (try? await Core.shared.run({ $0.keyChanged() })) == true { await keyChanged() }
         phase = .unlocked
+        await rememberKey()
         await reload()
         if let d = lockedDraft {
             lockedDraft = nil
@@ -197,9 +221,11 @@ final class VaultStore: ObservableObject {
     private(set) var offerBiometrics = true
 
     /// Locks, and forgets what was shown (passwords included); an open
-    /// editor's work is kept to reopen after unlocking.
-    func lock(manually: Bool = false) {
+    /// editor's work is kept to reopen after unlocking. `keepingKey`: as the
+    /// iPhone locks, the key stays until "Lock After" (see `resume`).
+    func lock(manually: Bool = false, keepingKey: Bool = false) {
         offerBiometrics = !manually
+        if !keepingKey, let id = vaultId { SessionKey.remove(vaultId: id) }
         if let d = editing { lockedDraft = d }
         editing = nil
         Core.shared.lock()
@@ -217,6 +243,7 @@ final class VaultStore: ObservableObject {
         if let id = vaultId {
             BiometricKey.remove(vaultId: id)
             PinKey.remove(vaultId: id)
+            SessionKey.remove(vaultId: id)
         }
         Core.shared.lock()
         SavedVault.remove()
@@ -307,6 +334,7 @@ final class VaultStore: ObservableObject {
     func keyChanged() async {
         guard let id = vaultId, let key = try? await Core.shared.run({ $0.key() }) else { return }
         if BiometricKey.exists(vaultId: id) { try? BiometricKey.store(key: key, vaultId: id) }
+        if phase == .unlocked { SessionKey.remember(key: key, vaultId: id) }
         if PinKey.exists(vaultId: id) {
             PinKey.remove(vaultId: id)
             notice = "The master password changed, so PIN unlock was turned off. Choose a PIN again in Settings."
@@ -333,7 +361,12 @@ final class VaultStore: ObservableObject {
 
     func enteredBackground() {
         backgroundedAt = Date()
-        if autoLockSeconds == 0 { lock() }
+        if autoLockSeconds == 0 {
+            lock()
+        } else if phase == .unlocked, let id = vaultId {
+            // "Lock After" counts from leaving the app.
+            SessionKey.extend(vaultId: id)
+        }
     }
 
     func enteredForeground() {

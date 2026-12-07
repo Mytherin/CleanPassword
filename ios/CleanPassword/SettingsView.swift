@@ -56,7 +56,11 @@ struct SettingsView: View {
                     Text("5 minutes").tag(300)
                     Text("15 minutes").tag(900)
                     Text("1 hour").tag(3600)
+                    Text("4 hours").tag(14400)
+                    Text("1 day").tag(86400)
                 }
+                // Kept for the new time (or forgotten, with Immediately).
+                .onChange(of: store.autoLockSeconds) { _, _ in Task { await store.rememberKey() } }
                 NavigationLink("Change Master Password") { ChangePasswordView() }
                 if store.pinOn {
                     Button("Turn Off PIN Unlock", role: .destructive) { Task { try? await store.setPin(nil) } }
