@@ -203,6 +203,15 @@ async function showFor(token: string, frameId: number, code: string, box: DOMRec
 
 /** The field a menu is being asked for (focus and click both ask). */
 let opening: HTMLInputElement | null = null;
+/** The fields of the last menus shown for fields here (by this page or the
+ *  top one), by token: a locked menu's "Unlock" brings the menu back on its
+ *  field, unlocked. (Not just the last one: clicking "Unlock" gives the field
+ *  the focus back, which opens another menu.) */
+const recentMenus = new Map<string, HTMLInputElement>();
+function shownFor(token: string, field: HTMLInputElement): void {
+  recentMenus.set(token, field);
+  for (const k of recentMenus.keys()) if (recentMenus.size > 5) recentMenus.delete(k);
+}
 
 /** Every field the form would fill already holds something (the browser
  *  filled it, or the user typed it): there's nothing to fill. */
@@ -243,6 +252,7 @@ async function openMenu(field: HTMLInputElement): Promise<void> {
     window.parent.postMessage({ cleanpasswordFrame: code }, "*");
     const shown = await send<boolean>({ type: "menu-hoist", token: res.token, rect: box, code });
     if (shown) {
+      shownFor(res.token, field);
       if (deepActive() === field) startRemote(res.token, field, box);
       else void send({ type: "menu-closed", token: res.token });
       return;
@@ -253,6 +263,7 @@ async function openMenu(field: HTMLInputElement): Promise<void> {
   if (menu.isOpen) {
     menuToken = res.token;
     menuField = field;
+    shownFor(res.token, field);
   }
 }
 
@@ -455,6 +466,18 @@ chrome.runtime.onMessage.addListener((msg: { type: string; [k: string]: unknown 
     case "show-prompt":
       if (window === window.top) showPrompt(String(msg.token));
       return false;
+    // Unlocked through this field's menu (its "Unlock" opened the popup,
+    // which has closed): the menu again, now with the logins.
+    case "menu-reopen": {
+      const field = recentMenus.get(String(msg.token));
+      if (!field?.isConnected) return false;
+      recentMenus.clear();
+      closeMenu();
+      field.focus({ preventScroll: true });
+      rescan();
+      void openMenu(field);
+      return false;
+    }
   }
   return false;
 });

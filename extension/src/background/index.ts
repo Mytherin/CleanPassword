@@ -1104,7 +1104,7 @@ async function fromExtension(msg: Msg, sender: chrome.runtime.MessageSender): Pr
       const s = core.Session.unlock(String(vault), String(msg.password));
       verifiedAt = Date.now();
       await becameUnlocked(s);
-      return { ok: true };
+      return { ok: true, back: await returnToPage() };
     }
     case "lock":
       await lock();
@@ -1121,8 +1121,10 @@ async function fromExtension(msg: Msg, sender: chrome.runtime.MessageSender): Pr
         return { on, installed: false, available: false, biometry: "Touch ID", stored: false, error: (e as Error).message };
       }
     }
-    case "touchid-unlock":
-      return touchIdUnlock();
+    case "touchid-unlock": {
+      const r = await touchIdUnlock();
+      return r.ok ? { ...r, back: await returnToPage() } : r;
+    }
     case "forget": {
       // Removes the vault from this browser (not from S3).
       await touchIdForget();
@@ -1347,8 +1349,37 @@ async function lockedMenu(msg: Msg, sender: chrome.runtime.MessageSender): Promi
     const state: MenuState = { locked: true, role: m.role, kind: m.kind, host: hostOf(m.frame.url), matches: [], embeddedIn: m.embeddedIn, suggestion: null, preferredId: null, totpIds: [], passkeys: [] };
     return state;
   }
-  if (msg.type === "menu-unlock") await openPopup();
+  if (msg.type === "menu-unlock") {
+    await chrome.storage.session.set({ unlockReturn: { frame: m.frame, token: String(msg.token), at: Date.now() } satisfies UnlockReturn });
+    await openPopup();
+  }
   return null;
+}
+
+/** The field whose locked menu's "Unlock" opened the popup: once the popup
+ *  unlocks, it closes and the menu comes back on that field, with the
+ *  logins. In session storage (the worker may stop while the password is
+ *  typed), for a short while only (a popup opened later, to look something
+ *  up, stays open). */
+interface UnlockReturn {
+  frame: FrameRef;
+  token: string;
+  at: number;
+}
+const UNLOCK_RETURN_MS = 2 * 60_000;
+
+/** After an unlock: whether the popup should close, the page's menu coming
+ *  back (on the tab still shown, on the same site). */
+async function returnToPage(): Promise<boolean> {
+  const { unlockReturn: r } = (await chrome.storage.session.get("unlockReturn")) as { unlockReturn?: UnlockReturn };
+  if (!r) return false;
+  await chrome.storage.session.remove("unlockReturn");
+  if (Date.now() - r.at > UNLOCK_RETURN_MS) return false;
+  const tab = await chrome.tabs.get(r.frame.tabId).catch(() => null);
+  if (!tab?.active || !(await stillThere(r.frame))) return false;
+  // Once the popup has closed, so the page has the focus back.
+  setTimeout(() => void sendToFrame(r.frame, { type: "menu-reopen", token: r.token }), 150);
+  return true;
 }
 
 chrome.runtime.onMessage.addListener((msg: Msg, sender, reply) => {

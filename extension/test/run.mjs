@@ -607,6 +607,53 @@ try {
   check("refuses a wrong master password", unlocked.ok === false && unlocked.name === "WrongPassword", JSON.stringify(unlocked));
   await ask("unlock", { password: "correct horse battery staple" });
   check("unlocks with the right one", (await ask("state")).state === "unlocked");
+
+  // Unlocking from the menu: its "Unlock" opens the popup, which closes once
+  // unlocked, and the menu comes back on the field with the logins.
+  {
+    await ask("lock");
+    await tab.goto(`${WEB}/login`);
+    await sleep(500);
+    await tab.click("#u");
+    const f = await waitForFrame(tab, "menu.html");
+    let opened = null;
+    if (f) {
+      await f.waitForSelector(".row");
+      await sleep(700);
+      const ownPopup = popup.target();
+      const waiting = browser.waitForTarget((t) => t.url().includes("/popup.html") && t !== ownPopup, { timeout: 5000 }).catch(() => null);
+      await f.click(".row");
+      opened = await waiting;
+    }
+    const win = opened && (await opened.asPage().catch(() => opened.page()));
+    if (win) {
+      await win.waitForSelector('input[placeholder="Master password"]', { timeout: 10000 });
+      const closed = new Promise((r) => win.once("close", () => r(true)));
+      await win.type('input[placeholder="Master password"]', "correct horse battery staple");
+      await win.keyboard.press("Enter");
+      const didClose = await Promise.race([closed, sleep(10000).then(() => false)]);
+      check("unlocking from the menu closes the popup it opened", didClose);
+      await sleep(300);
+      // (The locked menu may still be there a moment: the one with logins.)
+      let back = null;
+      let titles = null;
+      for (let i = 0; i < 50 && !titles?.length; i++) {
+        back = tab.frames().find((fr) => fr.url().includes("/menu.html")) ?? null;
+        titles = back && (await back.$$eval(".list .row .title", (r) => r.map((e) => e.textContent)).catch(() => null));
+        if (!titles?.length) await sleep(100);
+      }
+      const at = titles ? titles.indexOf("Test site") : -1;
+      check("and the menu comes back on the field, with the logins", at >= 0, JSON.stringify(titles));
+      if (at >= 0) {
+        await sleep(700);
+        await (await back.$$(".list .row"))[at].click();
+        await sleep(500);
+        const v = await tab.evaluate(() => [document.getElementById("u").value, document.getElementById("p").value]);
+        check("which fill", v[0] === "alice@example.com" && v[1] === "s3cret-Passw0rd", JSON.stringify(v));
+      }
+    } else check("unlocking from the menu closes the popup it opened", false, f ? "no popup" : "no menu");
+    if ((await ask("state")).state !== "unlocked") await ask("unlock", { password: "correct horse battery staple" });
+  }
   const raw = (m) => popup.evaluate((m) => chrome.runtime.sendMessage(m), m);
   const noPw = await raw({ type: "export" });
   check("exporting needs the master password", noPw.ok === false && noPw.name === "WrongPassword", JSON.stringify(noPw));

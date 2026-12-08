@@ -259,7 +259,9 @@ function unlock(s: State, autoTouchId = false): void {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     void run(err, async () => {
-      await withProgress(progress, "Unlocking…", () => ask("unlock", { password: pw.value }));
+      const r = await withProgress(progress, "Unlocking…", () => ask<{ back?: boolean }>("unlock", { password: pw.value }));
+      // Opened by a page's menu: back to it (the menu shows the logins).
+      if (r.back) return window.close();
       await home();
     }, go);
   });
@@ -281,8 +283,9 @@ async function offerTouchId(form: HTMLElement, go: HTMLButtonElement, err: HTMLE
   const button = h("button", { class: "btn", type: "button" }, `Unlock with ${st.biometry}`);
   const tryIt = () =>
     void run(err, async () => {
-      const r = await withProgress(progress, `Waiting for ${st.biometry}…`, () => ask<{ ok: boolean; cancelled?: boolean; error?: string }>("touchid-unlock"));
+      const r = await withProgress(progress, `Waiting for ${st.biometry}…`, () => ask<{ ok: boolean; cancelled?: boolean; error?: string; back?: boolean }>("touchid-unlock"));
       progress.hide();
+      if (r.ok && r.back) return window.close();
       if (r.ok) return home();
       if (!r.cancelled) throw new Error(r.error || `${st.biometry} didn't unlock the vault.`);
     }, button);
