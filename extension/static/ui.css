@@ -40,6 +40,12 @@ button { cursor: pointer; }
 .row[hidden] { display: none; }
 .row:hover, .row:focus-visible, .row.selected { background: var(--bg2); outline: none; }
 .row .text { min-width: 0; flex: 1; }
+/* The inline menu and save prompt until a click there counts (see
+   shared/clicksafe.ts): dimmed, then all at once fully there. (Only the
+   rows: an opacity on the body or the page would make Chrome report the
+   frame see-through, and the click would never count.) */
+.arming .row, .arming .btn.primary { opacity: .55; cursor: default; }
+.arming .row:hover { background: transparent; }
 .row .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .sub { color: var(--fg2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .secret { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .02em; }
